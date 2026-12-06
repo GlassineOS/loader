@@ -245,6 +245,7 @@ pub fn run(opts: Opts) -> ! {
             a
         }
     };
+    let answer = only_if_announced(answer, &opts.answers);
     let data = answer.exit_data();
     log!("HANDBACK_ANSWER {}", String::from_utf8_lossy(&answer.text()).replace('\n', " "));
     give_back(&data)
@@ -291,6 +292,17 @@ fn wants_epd(rec: Option<&InUse>) -> bool {
 
 fn pairs<'a>(v: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
     v.iter().map(|(k, x)| (*k, x.as_str())).collect()
+}
+
+/// A trial's `set:` answer only to a parent that announced `set` in `glassine.answers=`
+/// (boot `docs/handback.md`, "Starting the loader"): the request is taken already, and a
+/// parent that can't act on it gets the baseline it would boot anyway, said as such.
+fn only_if_announced(a: Answer, announced: &[String]) -> Answer {
+    if matches!(a.boot, Boot::Set { .. }) && a.why == "request" && !announced.iter().any(|w| w == "set") {
+        log!("ANSWER_NOT_ANNOUNCED set: the parent didn't announce it, the baseline");
+        return Answer::new(Boot::Baseline, "not-announced");
+    }
+    a
 }
 
 /// The decision and its writes, then, with `display=epd-fw`, the draw (spec 003 FR-009,

@@ -313,6 +313,35 @@ fn a_trial_request_is_cleared_and_the_trial_set_answered_uncounted() {
     assert_eq!(keys(&after), (2, "0".into(), SET2.into(), "request".into(), "".into()));
 }
 
+/// A block-list trial under the Note Air's parent (boot `docs/blocklist.md`): `trial_rec`
+/// is the image's sha256, `parent_sets=no` is the board's statement about the previous
+/// set only, and the trial is one uncounted try whatever `unmarked` says.
+#[test]
+fn a_block_list_trial_is_answered_once_with_its_checksum_whatever_parent_sets_and_the_count() {
+    let sha = "9f".repeat(32);
+    for unmarked in ["0", "2", "3", "5"] {
+        let mut d = disk(both(&[
+            ("request", "trial"),
+            ("trial", SET2),
+            ("trial_rec", &sha),
+            ("parent_sets", "no"),
+            ("unmarked", unmarked),
+        ]));
+        let (a, after) = answer(&mut d);
+        assert_eq!((a.boot, a.why), (Boot::Set { id: SET2.into(), rec: sha.clone() }, "request"), "unmarked={unmarked}");
+        assert_eq!(keys(&after), (2, unmarked.into(), SET2.into(), "request".into(), "".into()), "uncounted");
+        let r = after.unwrap();
+        assert_eq!((r.rec.get("trial"), r.rec.get("trial_rec")), (SET2, sha.as_str()), "the trial stays named for the writer's verdict");
+        // The request is gone: the next start (a failed trial) is by the count, the default.
+        let (b, _) = answer(&mut d);
+        let want = match unmarked {
+            "0" | "2" => (Boot::Baseline, "default"),
+            _ => (Boot::Recovery, "limit"),
+        };
+        assert_eq!((b.boot, b.why), want, "unmarked={unmarked}");
+    }
+}
+
 #[test]
 fn a_trial_request_without_a_trial_set_goes_by_the_count() {
     let mut d = disk(both(&[("request", "trial")]));

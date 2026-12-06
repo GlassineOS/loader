@@ -285,3 +285,22 @@ fn the_debounce_merges_bounces_ends_silent_presses_and_ignores_double_taps() {
     assert_eq!(d.feed(900, None).0, true, "silent: released at 900, bounce window next");
     assert_eq!(d.feed(930, None).0, false);
 }
+
+#[test]
+fn a_trial_request_picked_through_the_menu_is_the_same_uncounted_answer() {
+    // Boot `docs/blocklist.md`: a start with `unmarked` above 0 opens the menu, and the
+    // GlassineOS pick (or its 60 s timeout) takes the trial request as a start without
+    // the menu does, whatever `parent_sets` says about the previous kernel.
+    let sha = "9f".repeat(32);
+    let r = rec(&[("request", "trial"), ("trial", B), ("trial_rec", &sha), ("parent_sets", "no"), ("unmarked", "1")], true);
+    let d = decide(&r, &Choice::Ordinary);
+    assert_eq!(d.answer.boot, Boot::Set { id: B.into(), rec: sha });
+    assert_eq!(d.answer.why, "request");
+    assert!(!d.counted);
+    assert!(d.changes.contains(&("request", String::new())));
+    assert!(d.changes.contains(&("started", B.into())));
+    // one valid slot: no request is taken, the count decides
+    let r = rec(&[("request", "trial"), ("trial", B), ("trial_rec", "ab"), ("unmarked", "1")], false);
+    let d = decide(&r, &Choice::Ordinary);
+    assert_eq!((d.answer.boot, d.counted), (Boot::Baseline, true));
+}

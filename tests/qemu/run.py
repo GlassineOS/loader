@@ -1341,11 +1341,17 @@ def handback_requests_and_the_limit():
     _, boot, _, _ = parent_run("hb-recovery-2", d)
     assert boot == "baseline", "the request was taken twice"
 
-    d = hb_disk("hb-trial", hb_record(request="trial", trial=SET_B, trial_rec="ab" * 32))
+    d = hb_disk("hb-trial", hb_record(request="trial", trial=SET_B, trial_rec="ab" * 32), cfg="glassine.answers=recovery,set")
     _, boot, floor, ans = parent_run("hb-trial", d)
     assert ans == f"set:{SET_B} rec={'ab' * 32}" and floor is None, (ans, floor)
     seq, r, _ = d.record()
     assert (r["request"], r["started"], r["started_why"], r["unmarked"]) == ("", SET_B, "request", "0"), r
+
+    # a parent that doesn't announce `set` (the first ABL): the request is taken, the answer is the baseline
+    d = hb_disk("hb-trial-unannounced", hb_record(request="trial", trial=SET_B, trial_rec="ab" * 32))
+    _, boot, floor, ans = parent_run("hb-trial-unannounced", d)
+    assert (ans, boot, floor) == (None, "baseline", None), (ans, boot, floor)
+    assert d.record()[1]["request"] == "", "the request is taken"
 
     d = hb_disk("hb-limit", hb_record(unmarked="3"))
     _, boot, _, _ = parent_run("hb-limit", d)
