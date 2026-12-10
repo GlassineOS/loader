@@ -205,6 +205,23 @@ fn the_other_system_is_not_counted_and_leaves_a_request() {
 }
 
 #[test]
+fn an_other_request_is_taken_by_the_ordinary_pick_when_the_parent_offers_it() {
+    let r = rec(&[("default", A), ("default_rec", "aa"), ("unmarked", "1"), ("request", "other:android")], true);
+    let d = decide_offered(&r, &Choice::Ordinary, Some("android"));
+    assert_eq!((d.answer.clone(), d.counted), (Answer::new(Boot::Other("android".into()), "request"), false));
+    assert_eq!(pick_write(&r, &d), vec![("unmarked", "1".into()), ("request", S::new()), ("drew", S::new())]);
+    // Not offered, or another name: cleared, the ordinary pick by the count.
+    for o in [None, Some("windows")] {
+        let d = decide_offered(&r, &Choice::Ordinary, o);
+        assert_eq!((d.answer.boot.clone(), d.answer.why, d.counted), (Boot::Set { id: A.into(), rec: "aa".into() }, "default", true));
+        assert!(pick_write(&r, &d).contains(&("request", S::new())));
+    }
+    // The person's own pick wins; decide() (nothing offered) never answers an other system for it.
+    assert_eq!(decide(&r, &Choice::Recovery).answer.boot, Boot::Recovery);
+    assert_ne!(decide(&r, &Choice::Ordinary).answer.boot, Boot::Other("android".into()));
+}
+
+#[test]
 fn rectangles_merge_and_map_to_aligned_native() {
     let r = |x, y, w, h| Rect { x, y, w, h };
     // Strips of one area become one; far-apart areas stay apart; past four, the box.

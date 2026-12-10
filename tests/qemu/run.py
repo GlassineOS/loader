@@ -1353,6 +1353,21 @@ def handback_requests_and_the_limit():
     assert (ans, boot, floor) == (None, "baseline", None), (ans, boot, floor)
     assert d.record()[1]["request"] == "", "the request is taken"
 
+    # the one-time start of the parent's other system: request=other:android, the record
+    # naming it and the parent announcing it; taken once, not counted
+    d = hb_disk("hb-other", hb_record(request="other:android", other="android"), cfg="glassine.answers=recovery,other:android")
+    _, boot, floor, ans = parent_run("hb-other", d)
+    assert (ans, boot, floor) == ("other:android announced=1", "other", None), (ans, boot, floor)
+    seq, r, _ = d.record()
+    assert (seq, r["request"], r["unmarked"]) == (2, "", "0"), (seq, r)
+    _, boot, _, _ = parent_run("hb-other-2", d)
+    assert boot == "baseline", "the request was taken twice"
+    # a parent that doesn't announce it: the request is cleared, the baseline answered
+    d = hb_disk("hb-other-unannounced", hb_record(request="other:android", other="android"))
+    _, boot, floor, ans = parent_run("hb-other-unannounced", d)
+    assert (boot, floor) == ("baseline", None), (boot, floor)
+    assert d.record()[1]["request"] == "", "the request is cleared"
+
     d = hb_disk("hb-limit", hb_record(unmarked="3"))
     _, boot, _, _ = parent_run("hb-limit", d)
     assert boot == "recovery", boot

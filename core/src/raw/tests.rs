@@ -305,6 +305,48 @@ fn a_recovery_request_is_cleared_before_the_answer_and_not_counted() {
     assert_eq!((a.boot, a.why), (Boot::Baseline, "default"));
 }
 
+/// The one-time start of the parent's other system (boot `docs/handback.md`, "The other
+/// system"): `request=other:android` with the parent offering it is cleared, answered as
+/// `boot=other:android` (why request), and not counted; the next start is ordinary.
+#[test]
+fn an_other_request_naming_the_offered_system_is_cleared_and_answered_uncounted() {
+    let mut d = disk(both(&[("request", "other:android"), ("other", "android"), ("unmarked", "1"), ("default", SET1)]));
+    let r = plan::read_record(&mut d);
+    let a = plan::handback_offer(&mut d, r, false, &[], &[], Some("android"));
+    assert_eq!((a.boot, a.why), (Boot::Other("android".into()), "request"));
+    assert_eq!(keys(&plan::read_record(&mut d)), (2, "1".into(), "".into(), "".into(), "".into()));
+    let (a, _) = answer(&mut d);
+    assert_eq!(a.why, "default", "the request is gone: the next start is the ordinary one");
+}
+
+#[test]
+fn an_other_request_the_parent_does_not_offer_is_cleared_and_the_start_goes_by_the_count() {
+    // Not announced (None), another name, and a stale trial set that must not be taken.
+    for offered in [None, Some("windows")] {
+        let mut d = disk(both(&[("request", "other:android"), ("trial", SET2), ("trial_rec", "cd"), ("default", SET1)]));
+        let r = plan::read_record(&mut d);
+        let a = plan::handback_offer(&mut d, r, false, &[], &[], offered);
+        assert_eq!((a.boot, a.why), (Boot::Set { id: SET1.into(), rec: "".into() }, "default"), "{offered:?}");
+        assert_eq!(keys(&plan::read_record(&mut d)), (3, "1".into(), SET1.into(), "default".into(), "".into()), "{offered:?}");
+    }
+    // One valid slot: no request is taken, and the write drops it (as any request).
+    let mut m = both(&[("request", "other:android")]);
+    m.bytes[SB].fill(0);
+    let mut d = disk(m);
+    let r = plan::read_record(&mut d);
+    let a = plan::handback_offer(&mut d, r, false, &[], &[], Some("android"));
+    assert_eq!(a.boot, Boot::Baseline);
+}
+
+#[test]
+fn the_persons_recovery_clears_an_other_request_too() {
+    let mut d = disk(both(&[("request", "other:android")]));
+    let r = plan::read_record(&mut d);
+    let a = plan::handback_offer(&mut d, r, true, &[], &[], Some("android"));
+    assert_eq!((a.boot, a.why), (Boot::Recovery, "choice"));
+    assert_eq!(keys(&plan::read_record(&mut d)).4, "");
+}
+
 #[test]
 fn a_trial_request_is_cleared_and_the_trial_set_answered_uncounted() {
     let mut d = disk(both(&[("request", "trial"), ("trial", SET2), ("trial_rec", "cd")]));

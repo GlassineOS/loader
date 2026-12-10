@@ -98,7 +98,14 @@ fn set_of(cur: &InUse, key: &str) -> Option<Boot> {
 /// `cmdline_add`; the initramfs takes it from there and clears it. Any other pick
 /// clears a `deploy_once` the record still holds.
 pub fn decide(cur: &InUse, choice: &Choice) -> Decision {
-    let mut d = decide_args(cur, choice);
+    decide_offered(cur, choice, None)
+}
+
+/// [`decide`] with the parent's other system (`other`, as [`plan::handback_offer`]): a
+/// pending `request=other:<name>` naming it is taken by the ordinary pick as the
+/// one-time start of that system.
+pub fn decide_offered(cur: &InUse, choice: &Choice, other: Option<&str>) -> Decision {
+    let mut d = decide_args(cur, choice, other);
     if cur.rec.get("parent_cmdline") == "no" {
         if let Some(w) = d.answer.cmdline_add.take() {
             d.changes.push(("deploy_once", w.trim_start_matches("glassine.deploy.once=").into()));
@@ -111,7 +118,7 @@ pub fn decide(cur: &InUse, choice: &Choice) -> Decision {
     d
 }
 
-fn decide_args(cur: &InUse, choice: &Choice) -> Decision {
+fn decide_args(cur: &InUse, choice: &Choice, other: Option<&str>) -> Decision {
     let request = if cur.both_valid { cur.rec.get("request") } else { "" };
     let n = plan::unmarked(cur);
     let mut changes: Vec<(&'static str, String)> = Vec::new();
@@ -157,6 +164,12 @@ fn decide_args(cur: &InUse, choice: &Choice) -> Decision {
     if request == "recovery" {
         changes.push(("request", String::new()));
         return Decision { answer: Answer::new(Boot::Recovery, "request"), changes, counted: false };
+    }
+    if let Some(n) = request.strip_prefix("other:") {
+        changes.push(("request", String::new()));
+        if other == Some(n) {
+            return Decision { answer: Answer::new(Boot::Other(n.into()), "request"), changes, counted: false };
+        }
     }
     if request == "trial" {
         changes.push(("request", String::new()));
