@@ -547,6 +547,23 @@ pub fn handback_with<S: RecordStore + Log>(
     any: &[(&str, &str)],
     counted: &[(&str, &str)],
 ) -> Answer {
+    handback_offer(p, rec, pick_recovery, any, counted, None)
+}
+
+/// [`handback_with`] with the parent's other system (`other`: the record's `other` when
+/// the parent announced `other:<name>`, [`crate::deploys::other_offered`]). A
+/// `request=other:<name>` naming it is the one-time start of that system: the request
+/// cleared in the start's first write, the answer `boot=other:<name>` (why `request`),
+/// not counted. Any other `other:` request is cleared and the start goes on as without
+/// one (the parent can't boot that system, or the record names another).
+pub fn handback_offer<S: RecordStore + Log>(
+    p: &mut S,
+    rec: Option<InUse>,
+    pick_recovery: bool,
+    any: &[(&str, &str)],
+    counted: &[(&str, &str)],
+    other: Option<&str>,
+) -> Answer {
     let stale_once = rec.as_ref().is_some_and(|c| !c.rec.get("deploy_once").is_empty());
     let write = |p: &mut S, cur: &mut InUse, ch: &[(&str, &str)], count: bool| {
         let mut all: Vec<(&str, &str)> = ch.to_vec();
@@ -577,6 +594,7 @@ pub fn handback_with<S: RecordStore + Log>(
     let take = match (pick_recovery, request) {
         (false, "trial" | "recovery") => true,
         (true, "recovery") => true,
+        (_, r) if r.starts_with("other:") => true,
         _ => false,
     };
     if pick_recovery {
@@ -602,11 +620,20 @@ pub fn handback_with<S: RecordStore + Log>(
             plog!(p, "ANSWER recovery why=request");
             return Answer::new(Boot::Recovery, "request");
         }
-        if let Some(b) = set(&cur, "trial") {
-            plog!(p, "ANSWER {:?} why=request", b);
-            return Answer::new(b, "request");
+        if let Some(n) = request.strip_prefix("other:") {
+            if other == Some(n) {
+                plog!(p, "ANSWER other:{} why=request", n);
+                return Answer::new(Boot::Other(n.into()), "request");
+            }
+            plog!(p, "request={} cleared: the parent offers {}; by the count", request, other.unwrap_or("no other system"));
         }
-        plog!(p, "a trial request with no trial set: by the count");
+        if request == "trial" {
+            if let Some(b) = set(&cur, "trial") {
+                plog!(p, "ANSWER {:?} why=request", b);
+                return Answer::new(b, "request");
+            }
+            plog!(p, "a trial request with no trial set: by the count");
+        }
     }
 
     let count = unmarked(&cur);

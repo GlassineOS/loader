@@ -325,7 +325,8 @@ fn decide_then_draw<S: RecordStore + plan::SplashStore + Log>(
     // No RPM call before the menu write (start_menu sets the stage after it).
     crate::touch::set_rpm(None);
     if !wants_epd(rec.as_ref()) {
-        return (plan::handback_with(store, rec, pick_recovery, &pairs(&clear_menu), &[]), false);
+        let other = rec.as_ref().and_then(|r| glassine_loader_core::deploys::other_offered(&r.rec, answers));
+        return (plan::handback_offer(store, rec, pick_recovery, &pairs(&clear_menu), &[], other.as_deref()), false);
     }
     let ep = plan::epd_plan(rec.as_ref());
     let mut found: Option<Result<EpdFw, String>> = None;
@@ -355,7 +356,8 @@ fn decide_then_draw<S: RecordStore + plan::SplashStore + Log>(
     }
     let mut any = ep.any.clone();
     any.extend(clear_menu);
-    let answer = plan::handback_with(store, rec, pick_recovery, &pairs(&any), &pairs(&ep.counted));
+    let other = rec.as_ref().and_then(|r| glassine_loader_core::deploys::other_offered(&r.rec, answers));
+    let answer = plan::handback_offer(store, rec, pick_recovery, &pairs(&any), &pairs(&ep.counted), other.as_deref());
     match plan::epd_draws(&ep, &answer) {
         Ok(()) => {
             match found.unwrap_or_else(crate::display::epdfw::find) {
@@ -428,7 +430,7 @@ fn start_menu<S: RecordStore + plan::SplashStore + Log>(
     let choice = crate::epdmenu::run(epd, entry, src, other.as_deref(), why);
     log!("MENU_CLOSED {:?}", choice);
     epd_splash(store, epd);
-    let d = menu::decide(entry, &choice);
+    let d = menu::decide_offered(entry, &choice, other.as_deref());
     let mut pw = menu::pick_write(entry, &d);
     if voting {
         pw.push(("touch_voting", String::new()));
