@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! A stand-in kernel for the QEMU tests, started by the loader like a Linux EFI stub.
 //! It prints, on the firmware's serial line, its load options and the size and sha256
-//! of the initramfs it gets through the Linux initrd media device path, then powers the
-//! machine off. It draws nothing, so the loader's last frame stays on screen.
+//! of the initramfs it gets through the Linux initrd media device path and of the device
+//! tree in the configuration table, then powers the machine off. It draws nothing, so the loader's last frame stays on screen.
 //!
 //! Words of its command line it reads: `stub.hold=<ms>` waits before the power-off (for
 //! frame captures); `stub.return` returns to the loader instead, as a kernel that
@@ -24,7 +24,7 @@ use uefi::proto::device_path::DevicePath;
 use uefi::proto::loaded_image::LoadedImage;
 use uefi::proto::media::load_file::LoadFile2;
 use uefi::runtime::{self, ResetType};
-use uefi::{Status, entry};
+use uefi::{Guid, Status, entry, guid};
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -69,6 +69,23 @@ fn initrd() -> String {
     }
 }
 
+/// The device tree of the configuration table, as a kernel finds it.
+fn dtb() -> String {
+    const GUID: Guid = guid!("b1b621d5-f19c-41a5-830b-d9152c69aae0");
+    let at = uefi::system::with_config_table(|t| t.iter().find(|e| e.guid == GUID).map(|e| e.address as *const u8));
+    let Some(at) = at else { return "none".into() };
+    // SAFETY: the table points at a flattened device tree, whose second word is its size.
+    let b = unsafe {
+        let size = u32::from_be(core::ptr::read_unaligned(at.add(4) as *const u32)) as usize;
+        core::slice::from_raw_parts(at, size)
+    };
+    let mut s = String::new();
+    for x in Sha256::digest(b) {
+        let _ = write!(s, "{x:02x}");
+    }
+    format!("size={} sha256={s}", b.len())
+}
+
 /// Exits as a broken loader would, with exit data a parent must not act on.
 fn bad_answer(kind: &str) -> ! {
     use glassine_loader_core::answer::{Answer, Boot};
@@ -106,6 +123,7 @@ fn main() -> Status {
     say("STUB_START");
     say(&format!("STUB_CMDLINE: {cmdline}"));
     say(&format!("STUB_INITRD: {}", initrd()));
+    say(&format!("STUB_DTB: {}", dtb()));
     if let Some(kind) = cmdline.split(' ').find_map(|w| w.strip_prefix("stub.answer=")) {
         say(&format!("STUB_ANSWER {kind}"));
         bad_answer(kind);

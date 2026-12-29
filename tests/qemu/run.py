@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -150,16 +151,18 @@ def set_record(lines, changes):
     return lines
 
 
-def set_rec(kernel, initrd, base, release="test"):
-    """A set's id, set.rec and command line, as installer pc_boot::KernelSet makes them."""
+def set_rec(kernel, initrd, base, release="test", dtb=None):
+    """A set's id, set.rec and command line, as installer pc_boot::KernelSet makes them;
+    with a device tree, its two keys and a fourth line in the id (boot-partition.md)."""
     ks = sha(kernel)
     isha = sha(initrd) if initrd is not None else ""
-    sid = sha(f"{ks}\n{isha}\n{base}\n".encode())[:16]
+    fourth, keys = (f"{sha(dtb)}\n", f"dtb_sha256={sha(dtb)}\ndtb_size={len(dtb)}\n") if dtb else ("", "")
+    sid = sha(f"{ks}\n{isha}\n{base}\n{fourth}".encode())[:16]
     words = ([base] if base else []) + [f"glassine.system=PARTUUID={SYSTEM}", f"glassine.userdata=PARTUUID={USERDATA}", f"glassine.img={sid}"]
     cmd = " ".join(words)
     isize = str(len(initrd)) if initrd is not None else ""
     rec = checked(f"format=1\nid={sid}\nrelease={release}\nkernel_sha256={ks}\nkernel_size={len(kernel)}\n"
-                  f"initrd_sha256={isha}\ninitrd_size={isize}\ncmdline={cmd}\ninitramfs=\n").encode()
+                  f"initrd_sha256={isha}\ninitrd_size={isize}\n{keys}cmdline={cmd}\ninitramfs=\n").encode()
     return sid, rec, cmd
 
 
@@ -259,13 +262,15 @@ class Disk:
         for s in "ab":
             self.put(f"glassine/loader.{s}", slot_bytes(lines))
 
-    def add_set(self, initrd, base="console=ttyS0 quiet stub.hold=1500", kernel=None, where="sets"):
+    def add_set(self, initrd, base="console=ttyS0 quiet stub.hold=1500", kernel=None, where="sets", dtb=None):
         kernel = kernel or self.kernel
-        sid, rec, cmd = set_rec(kernel, initrd, base)
+        sid, rec, cmd = set_rec(kernel, initrd, base, dtb=dtb)
         d = f"glassine/{where}/{sid}"
         self.put(f"{d}/vmlinuz", kernel)
         if initrd is not None:
             self.put(f"{d}/initrd", initrd)
+        if dtb is not None:
+            self.put(f"{d}/dtb", dtb)
         self.put(f"{d}/set.rec", rec)
         return {"id": sid, "rec": sha(rec), "cmdline": cmd, "initrd": initrd}
 
@@ -281,6 +286,26 @@ class Disk:
             f.seek(PART_OFF)
             h.update(f.read(PART_SIZE))
         return h.hexdigest()
+
+
+class BareDisk(Disk):
+    """The files of `src` on a 30 MiB FAT16 file system that is the whole disk: what a
+    base layer shows of a FAT area (boot-partition.md, "A FAT area behind a base layer")."""
+
+    def __init__(self, path, src):
+        self.path, self.info, self.kernel = path, src.info, src.kernel
+        if os.path.exists(path):
+            os.remove(path)
+        run("mkfs.fat", "-C", "-F", "16", "-n", "GLASSINE", path, str(30 << 10))
+        tmp = path + ".files"
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        run("mcopy", "-s", "-i", src.img(), "::/EFI", "::/glassine", tmp)
+        run("mcopy", "-s", "-i", self.img(), tmp + "/EFI", tmp + "/glassine", "::/")
+        shutil.rmtree(tmp)
+
+    def img(self):
+        return self.path
 
 
 # ---------------------------------------------------------------- QEMU
@@ -388,6 +413,16 @@ def stub(vm):
     cmd = re.findall(r"STUB_CMDLINE: ([^\r\n]*)", log)[-1]
     ird = re.findall(r"STUB_INITRD: ([^\r\n]*)", log)[-1]
     return cmd, ird
+
+
+def dtbs(vm):
+    """What each test kernel found in the device tree's configuration table."""
+    return re.findall(r"STUB_DTB: ([^\r\n]*)", vm.log())
+
+
+def fdt(n):
+    """A device tree as far as the loader looks: the magic, its own size, then bytes."""
+    return struct.pack(">II", 0xD00DFEED, n) + bytes(i % 251 for i in range(n - 8))
 
 
 def initrd_line(b):
@@ -704,6 +739,69 @@ def kernel_that_returns_gives_the_next_choice():
     assert "STUB_RETURN" in vm.log()
     assert cmd == prev["cmdline"] and ird == initrd_line(prev["initrd"]), (cmd, ird)
     slot, seq, r, _ = d.record()
+    assert (seq, r["unmarked"], r["started"]) == (2, "1", d.info["set"]), r
+
+
+def with_dtb_set(name, base="console=ttyS0 quiet stub.hold=500", damage=False):
+    """The installer's partition with a set that has a device tree as the default, and
+    the installer's set as the previous one."""
+    d = installed(name)
+    tree = fdt(3000)
+    s = d.add_set(b"initrd of the dtb set", base=base, dtb=tree)
+    if damage:
+        d.put(f"glassine/sets/{s['id']}/dtb", tree[:-1] + bytes([tree[-1] ^ 1]))
+    d.write_both({"default": s["id"], "default_rec": s["rec"], "previous": d.info["set"],
+                  "previous_rec": d.info["set_rec_sha256"]})
+    return d, s, f"size={len(tree)} sha256={sha(tree)}"
+
+
+@case("armv7")
+def a_sets_device_tree_reaches_the_kernel():
+    """A set with `dtb`: the kernel finds those bytes in the configuration table."""
+    d, s, tree = with_dtb_set("dtb")
+    vm, cmd, _ = boot_once("dtb", d)
+    assert cmd == s["cmdline"] and dtbs(vm) == [tree], (cmd, dtbs(vm))
+
+
+@case("armv7")
+def a_damaged_device_tree_falls_back():
+    """A `dtb` that fails its sum: the previous set, with the firmware's own table."""
+    d, s, tree = with_dtb_set("dtb-damaged", damage=True)
+    vm, cmd, _ = boot_once("dtb-damaged", d)
+    assert f"CHECK_FAILED default {s['id']}" in vm.log() and cmd == d.info["cmdline"], cmd
+    got = dtbs(vm)
+    assert len(got) == 1 and got[0] not in (tree, "none"), got
+
+
+@case("armv7")
+def the_firmwares_device_tree_comes_back():
+    """A kernel with a `dtb` that returns: the next one finds the firmware's table."""
+    d, s, tree = with_dtb_set("dtb-returns", base="console=ttyS0 quiet stub.return")
+    vm, cmd, _ = boot_once("dtb-returns", d)
+    got = dtbs(vm)
+    assert cmd == d.info["cmdline"] and len(got) == 2 and got[0] == tree and got[1] not in (tree, "none"), got
+
+
+@case("armv7")
+def key_wait_0_starts_at_once():
+    """No keyboard: `key_wait=0` waits for nothing, and the writes keep it."""
+    d = installed("no-wait")
+    d.write_both({"key_wait": "0"})
+    vm, cmd, _ = boot_once("no-wait", d)
+    ms = int(re.search(r"\[loader +(\d+)\] START default", vm.log()).group(1))
+    assert "WAIT_START" not in vm.log() and ms < 1000, ms
+    _, seq, r, _ = d.record()
+    assert cmd == d.info["cmdline"] and (seq, r["key_wait"], r["unmarked"]) == (2, "0", "1"), r
+
+
+@case("armv7")
+def a_bare_fat16_disk_starts():
+    """No partition table around the volume, so no partition node in its device path."""
+    d = BareDisk(disk_path("bare-fat16"), installed("bare-source"))
+    vm, cmd, ird = boot_once("bare-fat16", d)
+    assert "no device path" not in vm.log()
+    assert cmd == d.info["cmdline"] and ird == f"size={d.info['initrd_size']} sha256={d.info['initrd_sha256']}", (cmd, ird)
+    _, seq, r, _ = d.record()
     assert (seq, r["unmarked"], r["started"]) == (2, "1", d.info["set"]), r
 
 
