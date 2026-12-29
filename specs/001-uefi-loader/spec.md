@@ -240,6 +240,22 @@ the loader starts nothing, writes nothing, says why on screen, and returns to th
   pressed in the wait is logged and the loader starts what it would have started
   without it.
 
+### Behind a base layer
+
+`boot-partition.md` "A FAT area behind a base layer".
+
+- **FR-037** A set may hold `dtb`, named by `dtb_sha256` and `dtb_size` in `set.rec`:
+  both or neither, at most 1 MiB. With them the set checks only when `dtb` also has that
+  size and sum and is a flattened device tree (magic `d00dfeed`, total size the file's).
+  The kernel gets those bytes as the configuration table `EFI_DTB_TABLE_GUID`, in ACPI
+  reclaim memory, installed right before its start; the firmware's table is put back if
+  the start returns. `EFI_DT_FIXUP_PROTOCOL` is not used. A set without them starts as
+  before.
+- **FR-038** With `key_wait=0` in the loader record there is no wait for a key and no
+  key line; absent or any other value, FR-028. Writes keep the key (FR-005).
+- **FR-039** The volume may be a FAT16 file system that is a whole disk, with no
+  partition table.
+
 ### Secure Boot
 
 - **FR-035** When the firmware reports Secure Boot as enforcing, the loader reads and

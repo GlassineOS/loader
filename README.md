@@ -30,14 +30,15 @@ requirements ([`specs/001-uefi-loader/spec.md`](specs/001-uefi-loader/spec.md)):
    draws it; else the splash, else the default splash. With several displays, the splash
    on each and no override.
 4. Shows the key line for 2 s (5 s after an unmarked start) and restores the picture.
-   Space opens the list: GlassineOS, the previous deployment, more deployments, the
-   previous kernel, the recovery. (The firmware's set-up of 010 FR-039 is left out:
-   spec 001 FR-033.)
+   With `key_wait=0` in the record (no keyboard) there is neither. Space opens the list:
+   GlassineOS, the previous deployment, more deployments, the previous kernel, the
+   recovery. (The firmware's set-up of 010 FR-039 is left out: spec 001 FR-033.)
 5. Picks the set (a request, else by the count of unmarked starts: below 3 the default,
    at 3 the previous set, above the recovery), writes the other slot of the record
    (flush, read back), checks the set (`set.rec` and its sum, the sizes and sha256 of
-   `vmlinuz` and `initrd`, read whole) and starts the kernel from that memory, the
-   initramfs through LoadFile2. A set that fails goes to the next choice; when nothing
+   `vmlinuz`, `initrd` and, where the set has one, `dtb`, read whole) and starts the
+   kernel from that memory, the initramfs through LoadFile2, the device tree as the
+   EFI configuration table. A set that fails goes to the next choice; when nothing
    starts, a message names the boot partition and the loader returns to the firmware.
 
 ## Under a parent bootloader
@@ -101,8 +102,9 @@ draft). `make ARCH=armv7` builds `target/armv7-unknown-uefi/release/glassine-loa
   for the hibernate preview; `--check FILE` checks an image as the loader does. Built by
   `make` for the build host (`target/release/gspl-encode`). `tools/mksplash.py` writes
   format 1 for the tests that keep it.
-- `tests/stub/`: a stand-in kernel that prints its command line and the sum of the
-  initramfs it gets, for the QEMU tests; with `stub.answer=`, a broken loader.
+- `tests/stub/`: a stand-in kernel that prints its command line and the sums of the
+  initramfs and device tree it gets, for the QEMU tests; with `stub.answer=`, a broken
+  loader.
 - `tests/parent/`: a stand-in parent bootloader for the hand-back cases.
 - `tests/mkboot/`: writes a boot partition with the installer's own code
   (GlassineOS/installer `core/src/pc_boot.rs` and `fat.rs`, pinned).
