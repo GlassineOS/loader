@@ -14,3 +14,9 @@ rustflags = ["-C", "link-self-contained=yes"]
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"
 rustflags = ["-C", "link-self-contained=yes"]
+
+# 32-bit ARM (make ARCH=armv7): no UEFI target exists, so a static PIE that
+# tools/elf2efi.py makes an EFI image of. core is built from source (the shipped one is
+# not position independent).
+[target.thumbv7a-none-eabi]
+rustflags = ["-C", "relocation-model=pic", "-C", "link-arg=-pie", "-C", "link-arg=--no-dynamic-linker", "-C", "link-arg=-Tefi/armv7.ld", "-C", "link-arg=-ztext"]

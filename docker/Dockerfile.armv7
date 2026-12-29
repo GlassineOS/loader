@@ -1,0 +1,5 @@
+# The image of the 32-bit ARM build: the build image with rust-src, to build core from
+# source. A separate image, because with rust-src present the compiler writes local paths
+# of the standard library into the other targets' programs.
+FROM glassine-loader:build
+RUN rustup component add rust-src

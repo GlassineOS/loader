@@ -1,6 +1,6 @@
 //! Builds LVGL (pinned in scripts/fetch-lvgl.sh) and the C shim with a freestanding
 //! clang for the same LLVM triple and float ABI as Rust's UEFI target of the build
-//! (x86_64-unknown-uefi or aarch64-unknown-uefi).
+//! (x86_64-unknown-uefi or aarch64-unknown-uefi; thumbv7a-none-eabi for 32-bit ARM).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -40,6 +40,9 @@ fn main() {
         "x86_64" => &["--target=x86_64-unknown-windows-msvc", "-mno-red-zone", "-mno-mmx", "-mno-sse", "-msoft-float"],
         // Rust's target spec: llvm-target aarch64-unknown-windows; UEFI enables the FPU.
         "aarch64" => &["--target=aarch64-unknown-windows-msvc"],
+        // ELF, not Rust's target's PE: tools/elf2efi.py converts. A Cortex-A9 without
+        // its FPU assumed, and no unaligned access, whatever the firmware allows.
+        "arm" => &["--target=thumbv7a-none-eabi", "-mcpu=cortex-a9", "-mfloat-abi=soft", "-mfpu=none", "-mno-unaligned-access", "-fPIE"],
         a => panic!("no UEFI build for {a}"),
     };
     let flags: Vec<String> = target_flags
@@ -99,11 +102,11 @@ fn main() {
     objs.sort();
     let lib = out.join("liblvgl.a");
     let _ = std::fs::remove_file(&lib);
-    let st = Command::new("llvm-lib")
-        .arg(format!("/out:{}", lib.display()))
-        .args(&objs)
-        .status()
-        .expect("llvm-lib");
+    let st = if arch == "arm" {
+        Command::new("llvm-ar").arg("crs").arg(&lib).args(&objs).status().expect("llvm-ar")
+    } else {
+        Command::new("llvm-lib").arg(format!("/out:{}", lib.display())).args(&objs).status().expect("llvm-lib")
+    };
     assert!(st.success());
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=lvgl");
