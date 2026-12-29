@@ -103,7 +103,9 @@ fi
 	echo "Reserved Font Name. Source and checksums: loader/c/fonts/SOURCES."
 	echo
 	cat "$P/loader/c/fonts/OFL.txt"
-	crates glassine-loader "$ARCH-unknown-uefi"
+	T=$ARCH-unknown-uefi
+	[ "$ARCH" != armv7 ] || T=thumbv7a-none-eabi
+	crates glassine-loader "$T"
 } > "$OUT.tmp"
 mv "$OUT.tmp" "$OUT"
 echo "notices: $OUT"

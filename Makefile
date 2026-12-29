@@ -3,11 +3,15 @@
 #   make check           host tests of the core and of tools/gspl-encode
 #   make test            QEMU cases for ARCH (CASES=... to pick)
 #   make test-fw2        the x86_64 QEMU cases again with Alpine's OVMF (another EDK2 release)
+#   make base            the base layer (base/README.md): BASE="trial installed emulator plain"
+#   make test-base       the base layer in QEMU, with the armv7 loader
 #   make notices         out/release/NOTICES-ARCH.txt: what the loader has compiled in
 #   make gspl-encode-static  gspl-encode for ARCH-unknown-linux-musl (static), and its notices
 IMG      := glassine-loader:build
 KIMG     := glassine-loader:kernel
 AIMG     := glassine-loader:armv7
+BIMG     := glassine-loader:base
+BASE     ?= trial installed emulator plain
 ARCH     ?= x86_64
 TARGET   := $(ARCH)-unknown-uefi
 KVM      := $(shell [ -w /dev/kvm ] && echo --device /dev/kvm --group-add $$(stat -c %g /dev/kvm))
@@ -19,9 +23,9 @@ PKGS     := -p glassine-loader -p glassine-test-kernel -p glassine-test-parent
 # target/armv7-unknown-uefi/. UBOOT is the firmware of its QEMU cases (not in the repository).
 # No stand-in parent there: the hand-back cases are a 64-bit firmware's.
 ELF      := thumbv7a-none-eabi
-UBOOT    ?= .tmp/u-boot.bin
+UBOOT    ?= out/base/plain/u-boot.bin
 
-.PHONY: all image loader gspl-encode-static check mkboot payload test test-fw2 notices clean distclean
+.PHONY: all image loader base base-source test-base gspl-encode-static check mkboot payload test test-fw2 notices clean distclean
 all: loader
 
 image: .tmp/image.stamp
@@ -34,6 +38,26 @@ image: .tmp/image.stamp
 .tmp/image-armv7.stamp: docker/Dockerfile.armv7 .tmp/image.stamp
 	docker build -q -t $(AIMG) -f docker/Dockerfile.armv7 docker
 	touch $@
+
+.tmp/image-base.stamp: docker/Dockerfile.base
+	mkdir -p .tmp
+	docker build -q -t $(BIMG) -f docker/Dockerfile.base docker
+	touch $@
+
+out/base/plain/u-boot.bin: | .tmp/image-base.stamp
+	$(MAKE) base BASE=plain
+
+base: .tmp/image-base.stamp
+	$(subst $(IMG),$(BIMG),$(RUN)) scripts/build-base.sh $(BASE)
+
+base-source: .tmp/image-base.stamp
+	$(subst $(IMG),$(BIMG),$(RUN)) scripts/build-base.sh source
+
+test-base: .tmp/image-base.stamp
+	$(MAKE) loader ARCH=armv7
+	$(MAKE) base BASE=emulator
+	rm -rf out/test/base
+	$(subst $(IMG),$(BIMG),$(RUN)) python3 -I base/test/run.py out/base/emulator/u-boot.bin target/armv7-unknown-uefi/release/glassine-loader.efi target/armv7-unknown-uefi/release/glassine-test-kernel.efi out/test/base
 
 third_party/lvgl-9.6.0/.ok: scripts/fetch-lvgl.sh | image
 	$(RUN) scripts/fetch-lvgl.sh
@@ -61,7 +85,7 @@ out/payload/vmlinuz: image scripts/kernel-payload.sh initramfs/init
 	docker run --rm -v $(CURDIR):/src:ro -v $(CURDIR)/out/payload:/o $(KIMG) \
 	    sh -c '/src/scripts/kernel-payload.sh /o && chown -R $(shell id -u):$(shell id -g) /o'
 
-test: loader mkboot $(if $(filter x86_64,$(ARCH)),payload)
+test: loader mkboot $(if $(filter x86_64,$(ARCH)),payload)$(if $(filter armv7,$(ARCH)),$(UBOOT))
 ifeq ($(ARCH),armv7)
 	mkdir -p .tmp && { [ "$(UBOOT)" -ef .tmp/u-boot.bin ] || cp "$(UBOOT)" .tmp/u-boot.bin; }
 endif

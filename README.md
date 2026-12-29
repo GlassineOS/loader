@@ -67,8 +67,8 @@ levels) to the partition. The QEMU cases run it under a stand-in parent
 
 ## 32-bit ARM
 
-For devices without UEFI, where a small U-Boot gives it (GlassineOS/boot spec 018, a
-draft). `make ARCH=armv7` builds `target/armv7-unknown-uefi/release/glassine-loader.efi`.
+For devices without UEFI, where a small U-Boot gives it (GlassineOS/boot spec 018;
+the U-Boot is in [base/](base/README.md)). `make ARCH=armv7` builds `target/armv7-unknown-uefi/release/glassine-loader.efi`.
 
 - Rust has no 32-bit ARM UEFI target, and its LLVM can't compile for the Windows-style
   one that would give a PE directly. So the program is linked as a position-independent
@@ -81,9 +81,9 @@ draft). `make ARCH=armv7` builds `target/armv7-unknown-uefi/release/glassine-loa
   the serial line only.
 - Not there yet: a display (U-Boot's graphics output has no device path, so the loader
   skips it), and the hand-back mode, whose firmware probes are a 64-bit firmware's.
-- `make test ARCH=armv7 UBOOT=<u-boot.bin>` runs the cases that need no display, with
-  U-Boot built from the official source for `qemu_arm_defconfig`. U-Boot itself writes
-  `\ubootefi.var` to the partition; a base layer should not.
+- `make test ARCH=armv7` runs the cases that need no display, with the untouched U-Boot
+  release for `qemu_arm_defconfig` (`make base BASE=plain`, or `UBOOT=<file>`). That build
+  writes `\ubootefi.var` to the partition; the base layer does not.
 
 ## Layout
 
@@ -122,7 +122,9 @@ make ARCH=armv7            # target/armv7-unknown-uefi/release/glassine-loader.e
 make check                 # host tests of core/
 make test                  # QEMU + OVMF cases; frames and serial logs in out/test/
 make test ARCH=aarch64     # QEMU virt + AAVMF cases
-make test ARCH=armv7 UBOOT=u-boot.bin   # QEMU virt + U-Boot cases (32-bit ARM, above)
+make test ARCH=armv7       # QEMU virt + U-Boot cases (32-bit ARM, above)
+make base                  # out/base/*/u-boot.bin: the base layer (base/README.md)
+make test-base             # the base layer in QEMU
 make test CASES=trial_request
 make test-fw2              # the x86_64 cases again with Alpine's OVMF (another EDK2 release)
 make clean                 # target/, out/

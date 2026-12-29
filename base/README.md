@@ -4,8 +4,10 @@ A small U-Boot for devices whose own bootloader can't start a UEFI program
 (GlassineOS/boot, spec 018). The maker's bootloader starts it from memory, it gives the
 GlassineOS loader UEFI, and nothing else: no network, no stored settings, no voltages.
 
-- `u-boot.version`: the official release it is built from.
+- `u-boot.version`: the official release it is built from, and its commit.
 - `patches/`: our changes to it. `files/`: the board, copied over the source.
+- `make base` builds all variants below into `out/base/<build>/` (`scripts/build-base.sh`), the
+  same byte for byte each time; `make test-base` runs the emulator's.
 
 Trial build: storage writes are compiled out, output is also kept in on-chip memory for the
 next system to read, and the watchdog restarts the device 60 s after the first instruction.
@@ -35,6 +37,7 @@ behind a base layer".
 | trial | `ntx_imx6sl_defconfig` | starts from memory: USB, a log in on-chip memory, the Home light |
 | installed | the same and `ntx_release.config` | no USB, no prompt, no log |
 | emulator | `qemu_arm_defconfig` and `glassine_qemu.config` | `test/run.py` |
+| plain | `qemu_arm_defconfig` of the untouched release | `make test ARCH=armv7` |
 
 `test/run.py U-BOOT LOADER KERNEL WORKDIR` runs the emulator's build: a start from each boot
 partition, damaged images, a missing partition, and writes at both edges of the area. It proves
