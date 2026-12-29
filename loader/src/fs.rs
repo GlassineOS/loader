@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use glassine_loader_core::plan::{Platform, ReadErr};
 use uefi::proto::media::file::{Directory, File, FileAttribute, FileInfo, FileMode, FileType, RegularFile};
-use uefi::{CString16, Status};
+use uefi::{CString16, Status, cstr16};
 
 pub struct Volume {
     pub root: Directory,
@@ -89,7 +89,13 @@ impl Platform for Volume {
             crate::log!("remove {}: {:?}", path, e.status());
             return false;
         }
-        if let Err(e) = self.root.flush() {
+        // The root is open for reading, and a firmware may refuse to flush such a handle
+        // (U-Boot does): then the same directory, opened for writing.
+        let flushed = self.root.flush().or_else(|e| match e.status() {
+            Status::ACCESS_DENIED => self.root.open(cstr16!("\\"), FileMode::ReadWrite, FileAttribute::empty())?.flush(),
+            _ => Err(e),
+        });
+        if let Err(e) = flushed {
             crate::log!("flush after removing {}: {:?}", path, e.status());
             return false;
         }
