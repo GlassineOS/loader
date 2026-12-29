@@ -8,13 +8,22 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
+#ifdef CONFIG_NTX_IRAM_LOG
+void iram_log(const char *s, int n);
+#define MARK(s) iram_log(s "\n", sizeof(s))
+#else
+#define MARK(s)
+#endif
+
 int dram_init(void)
 {
+	MARK("dram_init");
 	gd->ram_size = imx_ddr_size();
 	return 0;
 }
 
 int board_init(void)
 {
+	MARK("board_init");
 	return 0;
 }

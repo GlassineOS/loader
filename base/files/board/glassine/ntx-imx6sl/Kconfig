@@ -9,4 +9,9 @@ config SYS_VENDOR
 config SYS_CONFIG_NAME
 	default "ntx-imx6sl"
 
+config NTX_IRAM_LOG
+	bool "Keep a copy of all output in on-chip memory"
+	help
+	  The next system reads it from 0x908000 after a restart. For trials.
+
 endif
