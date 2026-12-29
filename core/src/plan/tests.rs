@@ -571,3 +571,78 @@ fn epd_bound_mode_or_splash_buffer_info() {
     assert!(epd_bound(fb, 1872, 1404, None, Some(&var(1, 0xffff_ff00, 0xffff_ffff))).is_err());
     assert!(epd_bound(u64::MAX - 4, 8, 1, Some((0, u64::MAX)), None).is_err());
 }
+
+/// An FDT header with a total size of `len`, then zeros.
+fn fdt(len: usize) -> Vec<u8> {
+    let mut b = vec![0; len];
+    b[..4].copy_from_slice(&[0xd0, 0x0d, 0xfe, 0xed]);
+    b[4..8].copy_from_slice(&(len as u32).to_be_bytes());
+    b
+}
+
+/// Gives the default set the file `dtb`, with its two keys naming `named`.
+fn with_dtb(p: &mut Part, file: Option<&[u8]>, named: &[u8]) {
+    let d = format!("{SETS}\\{}", p.default.id);
+    let rec = std::str::from_utf8(&p.f.files[&format!("{d}\\set.rec")]).unwrap().to_string();
+    let body = &rec[..rec.rfind("check=").unwrap()];
+    let keys = format!("dtb_sha256={}\ndtb_size={}\ncmdline=", sha256_hex(named), named.len());
+    let rec = checked(&body.replace("cmdline=", &keys));
+    let cur = rec_of(&p.f);
+    let (n, slot) = record::next(&cur, &[("default_rec", &sha256_hex(rec.as_bytes()))]).unwrap();
+    p.f.files.insert(SLOTS[n.slot].into(), slot);
+    p.f.files.insert(format!("{d}\\set.rec"), rec.into_bytes());
+    if let Some(b) = file {
+        p.f.files.insert(format!("{d}\\dtb"), b.to_vec());
+    }
+}
+
+fn rec_of(f: &Fake) -> InUse {
+    record::in_use(f.files.get(SLOTS[0]).map(Vec::as_slice), f.files.get(SLOTS[1]).map(Vec::as_slice)).unwrap()
+}
+
+#[test]
+fn a_set_with_a_device_tree_is_checked_with_it() {
+    let good = fdt(64);
+    let mut p = partition(&[]);
+    with_dtb(&mut p, Some(&good), &good);
+    let l = check_set(&mut p.f, SETS, &p.default.id, None, false).unwrap();
+    assert_eq!(l.dtb.as_deref(), Some(good.as_slice()));
+    let l = check_set(&mut p.f, SETS, &p.previous.id, None, false).unwrap();
+    assert_eq!(l.dtb, None);
+
+    let mut other = good.clone();
+    other[63] = 1;
+    let mut magic = good.clone();
+    magic[0] = 0;
+    let mut total = good.clone();
+    total[7] = 63;
+    let bad: [(Option<&[u8]>, &[u8], &str); 6] = [
+        (Some(&other), &good, "sha256"),
+        (Some(&good[..63]), &good, "63 bytes"),
+        (Some(&magic), &magic, "not a flattened device tree"),
+        (Some(&total), &total, "not a flattened device tree"),
+        (Some(&good[..8]), &good[..8], "not a flattened device tree"),
+        (None, &good, "Missing"),
+    ];
+    for (file, named, why) in bad {
+        let mut p = partition(&[]);
+        with_dtb(&mut p, file, named);
+        let e = check_set(&mut p.f, SETS, &p.default.id, None, false).unwrap_err();
+        assert!(e.contains(why), "{why}: {e}");
+        assert_eq!(started(&boot(&mut p.f, Choice::Ordinary)), p.previous.id, "{why}");
+    }
+}
+
+#[test]
+fn key_wait_0_is_no_wait_and_every_write_keeps_it() {
+    let mut p = partition(&[("key_wait", "0")]);
+    for n in 0..5 {
+        assert_eq!(wait_ms(Some(&rec(&mut p.f))), 0, "start {n}");
+        boot(&mut p.f, Choice::Ordinary);
+        assert_eq!(rec(&mut p.f).rec.get("key_wait"), "0");
+    }
+    for v in ["", "1", "00"] {
+        let mut p = partition(&[("key_wait", v)]);
+        assert_eq!(wait_ms(Some(&rec(&mut p.f))), WAIT_MS, "{v}");
+    }
+}

@@ -144,6 +144,8 @@ pub struct Loaded {
     pub kernel_path: String,
     pub kernel: Vec<u8>,
     pub initrd: Option<Vec<u8>>,
+    /// The set's own device tree, when it has one.
+    pub dtb: Option<Vec<u8>>,
 }
 
 /// Starts a kernel from memory. The firmware's start never comes back when it works;
@@ -186,9 +188,11 @@ pub fn unmarked(r: &InUse) -> u64 {
     r.rec.get("unmarked").parse().unwrap_or(0)
 }
 
-/// How long the loader waits for the recovery key (010 FR-017).
+/// How long the loader waits for the recovery key (010 FR-017). 0: not at all, for a
+/// device without a keyboard (`key_wait=0` in the record).
 pub fn wait_ms(r: Option<&InUse>) -> u64 {
     match r {
+        Some(u) if u.rec.get("key_wait") == "0" => 0,
         Some(u) if unmarked(u) != 0 => WAIT_UNMARKED_MS,
         _ => WAIT_MS,
     }
@@ -314,7 +318,18 @@ pub fn check_set<P: Platform>(p: &mut P, dir: &str, id: &str, want_rec: Option<&
         Some((sha, size)) => Some(read_checked(p, &format!("{base}\\initrd"), *size, sha)?),
         None => None,
     };
-    Ok(Loaded { set, kernel_path, kernel, initrd })
+    let dtb = match &set.dtb {
+        Some((sha, size)) => {
+            let path = format!("{base}\\dtb");
+            let b = read_checked(p, &path, *size, sha)?;
+            if !setrec::is_fdt(&b) {
+                return Err(format!("{path}: not a flattened device tree of {size} bytes"));
+            }
+            Some(b)
+        }
+        None => None,
+    };
+    Ok(Loaded { set, kernel_path, kernel, initrd, dtb })
 }
 
 fn read_checked<P: Platform>(p: &mut P, path: &str, size: u64, sha: &str) -> Result<Vec<u8>, String> {

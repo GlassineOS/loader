@@ -6,8 +6,9 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ffi::c_void;
+use core::ptr::NonNull;
 use glassine_loader_core::plan::{Loaded, Starter};
-use uefi::boot::{self, LoadImageSource};
+use uefi::boot::{self, LoadImageSource, MemoryType};
 use uefi::proto::device_path::DevicePath;
 use uefi::proto::device_path::build::{DevicePathBuilder, media::FilePath};
 use uefi::proto::loaded_image::LoadedImage;
@@ -106,6 +107,47 @@ impl Drop for Initrd {
     }
 }
 
+/// The configuration table of a device tree (EBBR, "Devicetree").
+const EFI_DTB_TABLE_GUID: Guid = guid!("b1b621d5-f19c-41a5-830b-d9152c69aae0");
+
+/// The set's device tree as that table, in place of the firmware's, which comes back
+/// when this is dropped. A firmware's EFI_DT_FIXUP_PROTOCOL is not used: the kernel
+/// gets the checked bytes.
+struct Dtb {
+    copy: NonNull<u8>,
+    earlier: *const c_void,
+}
+
+impl Dtb {
+    fn install(data: &[u8]) -> uefi::Result<Dtb> {
+        let earlier = uefi::system::with_config_table(|t| t.iter().find(|e| e.guid == EFI_DTB_TABLE_GUID).map_or(core::ptr::null(), |e| e.address));
+        // ACPI reclaim memory, 8-byte aligned, as EBBR wants the table.
+        let copy = boot::allocate_pool(MemoryType::ACPI_RECLAIM, data.len())?;
+        unsafe {
+            core::ptr::copy_nonoverlapping(data.as_ptr(), copy.as_ptr(), data.len());
+            if let Err(e) = boot::install_configuration_table(&EFI_DTB_TABLE_GUID, copy.as_ptr() as *const c_void) {
+                let _ = boot::free_pool(copy);
+                return Err(e);
+            }
+        }
+        Ok(Dtb { copy, earlier })
+    }
+}
+
+impl Drop for Dtb {
+    fn drop(&mut self) {
+        // A null pointer takes the entry out again: there was none before.
+        unsafe {
+            match boot::install_configuration_table(&EFI_DTB_TABLE_GUID, self.earlier) {
+                Ok(()) => {
+                    let _ = boot::free_pool(self.copy);
+                }
+                Err(e) => crate::log!("device tree table not restored: {:?}", e.status()),
+            }
+        }
+    }
+}
+
 /// The device path of `file` on the partition the loader was started from: that
 /// partition's path, then a file path node.
 fn kernel_device_path<'a>(file: &str, buf: &'a mut Vec<u8>) -> Option<&'a DevicePath> {
@@ -162,6 +204,18 @@ impl Starter for Firmware {
                 return false;
             }
         }
+        // The last step before the start: the firmware's own table stays until here.
+        let _dtb = match &set.dtb {
+            Some(d) => match Dtb::install(d) {
+                Ok(x) => Some(x),
+                Err(e) => {
+                    crate::log!("device tree table: {:?}", e.status());
+                    let _ = boot::unload_image(child);
+                    return false;
+                }
+            },
+            None => None,
+        };
         crate::log!("START_KERNEL {} cmdline=\"{}\"", set.set.id, cmdline);
         let r = boot::start_image(child);
         crate::log!("StartImage returned {:?}", r.as_ref().map_err(|e| e.status()));
