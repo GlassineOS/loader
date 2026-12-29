@@ -21,7 +21,7 @@ GlassineOS/boot owns what a PC's loader does and the bytes it reads and writes:
 
 This spec is the loader's own. It says how the loader meets those documents, which of
 their requirements it carries (by their numbers), and how it reads them where they leave
-a choice. It pins boot at commit `cc179dc0fe85538e7f18c01a50903e96abd391a9`, and the image
+a choice. It pins boot at commit `6e3e9cf0d8206a142df838c5a60721eb65011e7f`, and the image
 format at `301b4a5a18bdb0e4f37b780866e1f6ced05e02a0` (format 2). Where the
 documents and this spec differ, the documents win and this spec is corrected.
 
