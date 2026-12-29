@@ -93,6 +93,17 @@ def panel_crc(ui):
     return f"{zlib.crc32(b''.join(ui[u::PH] for u in range(PH - 1, -1, -1))):08x}"
 
 
+PICTURE = 0x4c000000        # CONFIG_GLASSINE_PANEL_PICTURE_AT
+
+
+def left_picture(ui):
+    """What the kernel's display driver must find (struct mxc_epdc_picture)."""
+    ui = bytes(b & 0xf0 for b in ui)
+    px = b"".join(ui[u::PH] for u in range(PH - 1, -1, -1))
+    say = struct.pack("<III", 1, PW, PH)
+    return b"EPDCPICT" + say + struct.pack("<I", zlib.crc32(say + px)) + bytes(40) + px
+
+
 class Monitor:
     def __init__(self, path):
         self.s = socket.socket(socket.AF_UNIX)
@@ -113,14 +124,19 @@ def panel_boots(name, ram, d, starts, limit=60):
     r = f"{WORK}/{name}.ram"
     with open(r, "wb") as f:
         f.write(ram)
+    # an earlier start's picture, still in RAM
+    stale = f"{WORK}/{name}.stale"
+    with open(stale, "wb") as f:
+        f.write(left_picture(bytes(PW * PH)))
     log = f"{WORK}/{name}.log"
     mon = f"{WORK}/{name}.mon"
-    out = []
+    out, left = [], []
     with open(log, "wb") as o:
         p = subprocess.Popen(["qemu-system-arm", "-M", "virt", "-cpu", "cortex-a15", "-m", "512", "-nographic", "-net", "none",
                               # a reset the guest asks for ends the run, unless the monitor is to reset
                               *(["-no-reboot", "-no-shutdown"] if starts == 1 else []),
                               "-bios", UBOOT, "-device", f"loader,file={r},addr=0x48000000,force-raw=on",
+                              "-device", f"loader,file={stale},addr={PICTURE:#x},force-raw=on",
                               "-drive", f"file={d},format=raw,if=none,id=d", "-device", "virtio-blk-device,drive=d",
                               "-monitor", f"unix:{mon},server,nowait", "-serial", "stdio"], stdin=subprocess.DEVNULL, stdout=o, stderr=o)
     m, seen = Monitor(mon), 0
@@ -140,9 +156,16 @@ def panel_boots(name, ram, d, starts, limit=60):
         text = open(log, "rb").read().decode("latin1")
         out.append(text[seen:])
         seen = len(text)
+        dump = f"{WORK}/{name}.left{n}"
+        m.send(f"pmemsave {PICTURE:#x} {64 + PW * PH} {dump}")
+        for _ in range(50):
+            if os.path.exists(dump) and os.path.getsize(dump) == 64 + PW * PH:
+                break
+            time.sleep(0.1)
+        left.append(open(dump, "rb").read())
     p.kill()
     p.wait()
-    return out
+    return out, left
 
 
 def panel_case(name):
@@ -164,6 +187,7 @@ def panel_case(name):
         words = ""                      # the machine is reset while a drawing may run
     elif name == "panel-timer":
         words = " stub.hold=500"        # no ExitBootServices: the timer ends the drawing
+    words += f" stub.memory={PICTURE:x}"
     fatimg, d = f"{WORK}/{name}.fat", f"{WORK}/{name}.disk"
     fat(fatimg, "p1", key_wait, words, images)
     disk(d, {1: fatimg})
@@ -172,7 +196,7 @@ def panel_case(name):
         text = ram[2048:4096].rstrip(b"\0") + f"panel_sim={sim}\n".encode()
         ram = ram[:2048] + text.ljust(2048, b"\0") + ram[4096:]
     before = outside(d, 1)
-    out = panel_boots(name, ram, d, starts)
+    out, left = panel_boots(name, ram, d, starts)
     bad = []
 
     def expect(n, yes=(), no=()):
@@ -182,6 +206,14 @@ def panel_case(name):
     frame = f"PANEL_SIM frame {PW}x{PH} crc={crc}"
     for n in range(len(out)):
         expect(n, ["START_KERNEL", "STUB_POWEROFF"], ["data abort"])
+        # the start after a hang offers no graphics output, and draws nothing
+        if not (name == "panel-hang" and n == 1):
+            expect(n, [f"MEMORY {PICTURE:x} Some(RESERVED)"])
+        drew = name not in ("panel-resume", "panel-hang", "panel-absent")
+        if drew and left[n] != left_picture(ui):
+            bad.append(f"start {n + 1}: not the picture for the kernel")
+        if not drew and left[n][:8] != bytes(8):
+            bad.append(f"start {n + 1}: a picture for the kernel that isn't shown")
     if name in ("panel-picture", "panel-timer", "panel-reset"):
         expect(0, [frame, "PANEL_SIM off", "panel: drawn"], ["abort"])
         if out[0].count("PANEL_SIM frame") != 1:

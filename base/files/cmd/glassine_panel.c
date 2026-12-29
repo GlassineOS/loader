@@ -5,11 +5,14 @@
  * in ExitBootServices or a reset. Nothing touches the backend before the first drawing.
  */
 #include <command.h>
+#include <cpu_func.h>
 #include <efi_loader.h>
 #include <glassine_panel.h>
 #include <malloc.h>
 #include <time.h>
 #include <u-boot/crc.h>
+#include <asm/byteorder.h>
+#include <asm/cache.h>
 #include <linux/delay.h>
 #include <linux/string.h>
 
@@ -25,6 +28,36 @@ static bool dirty, busy, inited, refused, shown;
 static u32 shown_crc;
 static ulong blt_at, draw_at;
 
+/*
+ * What the panel shows, for the kernel's display driver: it starts from it instead of
+ * clearing the panel. Only a drawing that ended leaves one, and only until the next.
+ */
+#define PICTURE_AT	CONFIG_GLASSINE_PANEL_PICTURE_AT
+
+static void picture_flush(size_t n)
+{
+	flush_dcache_range(PICTURE_AT, PICTURE_AT + ALIGN(n, ARCH_DMA_MINALIGN));
+}
+
+void glassine_panel_forget(void)
+{
+	memset((void *)PICTURE_AT, 0, sizeof(struct panel_picture));
+	picture_flush(sizeof(struct panel_picture));
+}
+
+static void picture_leave(void)
+{
+	struct panel_picture *p = (void *)PICTURE_AT;
+
+	memcpy(p + 1, native, PANEL_W * PANEL_H);
+	p->version = cpu_to_le32(PANEL_PICTURE_VERSION);
+	p->width = cpu_to_le32(PANEL_W);
+	p->height = cpu_to_le32(PANEL_H);
+	p->crc = cpu_to_le32(crc32(crc32(0, (u8 *)&p->version, 12), native, PANEL_W * PANEL_H));
+	memcpy(p->magic, PANEL_PICTURE_MAGIC, sizeof(p->magic));
+	picture_flush(sizeof(*p) + PANEL_W * PANEL_H);
+}
+
 static void end_drawing(bool ok)
 {
 	const struct panel_ops *b = &glassine_panel_backend;
@@ -33,6 +66,7 @@ static void end_drawing(bool ok)
 	if (ok) {
 		b->off();
 		b->mark(false);
+		picture_leave();
 		printf("panel: drawn in %lu ms\n", get_timer(draw_at));
 	} else {
 		b->abort();
@@ -73,6 +107,7 @@ static void flush_screen(void)
 	crc = crc32(0, ui, UI_W * UI_H);
 	if (refused || (shown && crc == shown_crc))
 		return;
+	glassine_panel_forget();
 	if (!native)
 		native = malloc(PANEL_W * PANEL_H);
 	if (!native) {
@@ -270,6 +305,8 @@ void glassine_panel_install(void)
 		return;
 	}
 	if (!screen() || efi_init_obj_list() != EFI_SUCCESS ||
+	    /* neither the loader nor the kernel may use the picture's memory */
+	    efi_add_memory_map(PICTURE_AT, PANEL_PICTURE_SIZE, EFI_RESERVED_MEMORY_TYPE) != EFI_SUCCESS ||
 	    efi_create_event(EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, on_timer, NULL,
 			     NULL, &timer) != EFI_SUCCESS ||
 	    efi_set_timer(timer, EFI_TIMER_PERIODIC, 20 * 10000) != EFI_SUCCESS ||

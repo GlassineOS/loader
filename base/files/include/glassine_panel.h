@@ -77,6 +77,22 @@ unsigned int panel_timing_regs(struct panel_reg *r);
 /* 480 MHz USB PLL: AXI /3, pixel /6. The new values of CHSCCDR, CSCDR2, CBCMR */
 void panel_clock_regs(uint32_t *chsccdr, uint32_t *cscdr2, uint32_t *cbcmr);
 
+/*
+ * What is left for the kernel in memory reserved in both device trees: this, then the
+ * panel's pixels as it scans them, a grey byte each. The same as struct mxc_epdc_picture
+ * of our Linux driver (drivers/gpu/drm/mxc-epdc). Little endian.
+ */
+struct panel_picture {
+	uint8_t magic[8];
+	uint32_t version, width, height;
+	uint32_t crc;			/* CRC-32 of version, width, height and the pixels */
+	uint8_t reserved[40];
+};
+
+#define PANEL_PICTURE_MAGIC	"EPDCPICT"
+#define PANEL_PICTURE_VERSION	1
+#define PANEL_PICTURE_SIZE	0x180000
+
 /* a backend. Strings are reasons to draw nothing; NULL is success. */
 struct panel_ops {
 	const char *(*init)(void);		/* everything but the high voltage */
@@ -93,6 +109,7 @@ extern const struct panel_ops glassine_panel_backend;
 extern unsigned long glassine_panel_sim;	/* the stand-in's mode, from the image */
 
 void glassine_panel_install(void);	/* the graphics output, unless marked */
+void glassine_panel_forget(void);	/* at every start: no picture for the kernel yet */
 void glassine_panel_finish(void);	/* wait for the drawing, switch off */
 
 #endif

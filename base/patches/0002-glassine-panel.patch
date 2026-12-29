@@ -1,6 +1,6 @@
 --- a/cmd/Kconfig	2026-12-29 19:53:13.786535110 +0100
 +++ b/cmd/Kconfig	2026-12-29 19:53:13.795521861 +0100
-@@ -2421,6 +2421,30 @@
+@@ -2421,6 +2421,36 @@
  	depends on GLASSINE
  	default "mmc"
  
@@ -23,6 +23,12 @@
 +	bool "a stand-in for the emulator"
 +
 +endchoice
++
++config GLASSINE_PANEL_PICTURE_AT
++	hex "Where the picture is left for the kernel"
++	depends on GLASSINE_PANEL
++	default 0x98000000 if TARGET_NTX_IMX6SL
++	default 0x4c000000
 +
 +config GLASSINE_PANEL_CMD
 +	bool "glassine_panel: check or test the panel by hand"

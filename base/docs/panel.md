@@ -126,8 +126,19 @@ The Linux driver finds:
   once, as it does today.
 - **Pins and power domain:** pads as pulled-down inputs, the display domain on.
 
-The Linux driver clears the panel (INIT) when it first enables the display, so the start
-picture stays only until then (011 FR-016 needs a change in GlassineOS/linux).
+### The picture for the kernel
+
+When a drawing has ended, the base layer leaves what the panel shows in 1.5 MiB of memory
+reserved in both device trees (0x98000000, `no-map`): a 64-byte header (`EPDCPICT`,
+version, size, CRC-32), then a grey byte a pixel as the panel scans them. The Linux
+driver takes it once: it starts from that picture instead of clearing the panel, so the
+start picture stays until the desktop's first frame, and only what differs is driven.
+
+- Every start removes the header before anything else, and so does every new drawing: RAM
+  can outlast a reset, and a picture that isn't shown must not be believed.
+- No header, a wrong size or a wrong checksum: the driver clears the panel, as before.
+- After a hibernation the header is normally absent (nothing was drawn). If there is one,
+  the loader drew over the hibernated screen, and the driver draws that screen again.
 
 ## Time (SC-004: at most 2 s longer than today)
 

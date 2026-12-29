@@ -66,6 +66,10 @@ static int start(void)
 	u64 size, number, offset;
 	char devnr[8];
 
+#if IS_ENABLED(CONFIG_GLASSINE_PANEL)
+	/* RAM can outlast a reset, and the panel has shown something else since */
+	glassine_panel_forget();
+#endif
 	if (memcmp(h, "GLLOADER", 8) || get_unaligned_le32(h + 8) != 1 ||
 	    crc32(0, h, 28) != get_unaligned_le32(h + 28)) {
 		puts("no loader in this image\n");

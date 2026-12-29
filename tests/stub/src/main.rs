@@ -5,7 +5,8 @@
 //! tree in the configuration table, then powers the machine off. It draws nothing, so the loader's last frame stays on screen.
 //!
 //! Words of its command line it reads: `stub.hold=<ms>` waits before the power-off (for
-//! frame captures); `stub.exitboot` calls `ExitBootServices` as a kernel does, instead
+//! frame captures); `stub.memory=<hex>` says what the memory map has there;
+//! `stub.exitboot` calls `ExitBootServices` as a kernel does, instead
 //! of the power-off; `stub.return` returns to the loader instead, as a kernel that
 //! fails to start would; `stub.answer=garbage|badcrc|unknown`, started as a loader by
 //! a parent (`glassine.handback=1`), exits with exit data that a parent must refuse.
@@ -19,6 +20,7 @@ use alloc::string::String;
 use core::fmt::Write;
 use core::time::Duration;
 use sha2::{Digest, Sha256};
+use uefi::mem::memory_map::MemoryMap;
 use uefi::boot::{self, OpenProtocolAttributes, OpenProtocolParams};
 use uefi::proto::console::serial::Serial;
 use uefi::proto::device_path::DevicePath;
@@ -148,6 +150,11 @@ fn main() -> Status {
     if cmdline.split(' ').any(|w| w == "stub.return") {
         say("STUB_RETURN");
         return Status::LOAD_ERROR;
+    }
+    if let Some(at) = cmdline.split(' ').find_map(|w| w.strip_prefix("stub.memory=")).and_then(|v| u64::from_str_radix(v, 16).ok()) {
+        let map = boot::memory_map(boot::MemoryType::LOADER_DATA).unwrap();
+        let kind = map.entries().find(|e| (e.phys_start..e.phys_start + e.page_count * 4096).contains(&at)).map(|e| e.ty);
+        say(&format!("MEMORY {at:x} {kind:?}"));
     }
     let hold = cmdline.split(' ').find_map(|w| w.strip_prefix("stub.hold=")).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     boot::stall(Duration::from_millis(hold));
