@@ -47,6 +47,47 @@ index 02df8615..d0335122 100644
  	if (is_mx6sx() || is_mx6ul() || is_mx6ull() || is_mx6sll())
  		return;
  
+diff --git a/cmd/Kconfig b/cmd/Kconfig
+index ff90a870..275953d2 100644
+--- a/cmd/Kconfig
++++ b/cmd/Kconfig
+@@ -2403,6 +2403,24 @@ config CMD_BLOCK_CACHE
+ 	  during development, but also allows the cache to be disabled when
+ 	  it might hurt performance (e.g. when using the ums command).
+ 
++config GLASSINE
++	bool "glassine: start the GlassineOS loader of this image"
++	depends on EFI_LOADER && BLK
++	select BLKMAP
++	help
++	  Starts the loader that came as this image's ramdisk and shows it the FAT
++	  area of its boot partition. No other block of any disk can be written.
++
++config GLASSINE_LOADER_ADDR
++	hex "Where the image's ramdisk is"
++	depends on GLASSINE
++	default 0x84000000
++
++config GLASSINE_DISK
++	string "Interface of the disk with the boot partitions"
++	depends on GLASSINE
++	default "mmc"
++
+ config CMD_BLKMAP
+ 	bool "blkmap - Composable virtual block devices"
+ 	depends on BLKMAP
+diff --git a/cmd/Makefile b/cmd/Makefile
+index ce772e55..9215c311 100644
+--- a/cmd/Makefile
++++ b/cmd/Makefile
+@@ -30,6 +30,7 @@ obj-$(CONFIG_CMD_BDI) += bdinfo.o
+ obj-$(CONFIG_CMD_BIND) += bind.o
+ obj-$(CONFIG_CMD_BINOP) += binop.o
+ obj-$(CONFIG_CMD_BLKMAP) += blkmap.o
++obj-$(CONFIG_GLASSINE) += glassine.o
+ obj-$(CONFIG_CMD_BLOBLIST) += bloblist.o
+ obj-$(CONFIG_CMD_BLOCK_CACHE) += blkcache.o
+ obj-$(CONFIG_CMD_BMP) += bmp.o
 diff --git a/common/console.c b/common/console.c
 index 54d12494..69762bac 100644
 --- a/common/console.c
@@ -89,3 +130,37 @@ index 54d12494..69762bac 100644
  	if (!gd)
  		return;
  
+diff --git a/drivers/block/blk-uclass.c b/drivers/block/blk-uclass.c
+index 73c24fd9..2abce0e6 100644
+--- a/drivers/block/blk-uclass.c
++++ b/drivers/block/blk-uclass.c
+@@ -467,6 +467,9 @@ long blk_read(struct udevice *dev, lbaint_t start, lbaint_t blkcnt, void *buf)
+ 	return blks_read;
+ }
+ 
++/* cmd/glassine.c */
++bool blk_write_allowed(struct udevice *dev, lbaint_t start, lbaint_t count);
++
+ long blk_write(struct udevice *dev, lbaint_t start, lbaint_t blkcnt,
+ 	       const void *buf)
+ {
+@@ -477,6 +480,9 @@ long blk_write(struct udevice *dev, lbaint_t start, lbaint_t blkcnt,
+ 	if (!ops->write)
+ 		return -ENOSYS;
+ 
++	if (IS_ENABLED(CONFIG_GLASSINE) && !blk_write_allowed(dev, start, blkcnt))
++		return -EPERM;
++
+ 	blkcache_invalidate(desc->uclass_id, desc->devnum);
+ 
+ 	if (IS_ENABLED(CONFIG_BOUNCE_BUFFER) && desc->bb) {
+@@ -509,6 +515,9 @@ long blk_erase(struct udevice *dev, lbaint_t start, lbaint_t blkcnt)
+ 	if (!ops->erase)
+ 		return -ENOSYS;
+ 
++	if (IS_ENABLED(CONFIG_GLASSINE) && !blk_write_allowed(dev, start, blkcnt))
++		return -EPERM;
++
+ 	blkcache_invalidate(desc->uclass_id, desc->devnum);
+ 
+ 	return ops->erase(dev, start, blkcnt);
