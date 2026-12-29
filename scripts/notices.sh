@@ -69,7 +69,13 @@ crates() { # package target: the notices of every crate linked into it
 MUSL=v1.2.5
 MUSL_SHA256=f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af
 if [ -n "$TOOL" ]; then
-	get "https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=$MUSL" $MUSL_SHA256 musl-COPYRIGHT.txt
+	# from the release archive: the repository's web pages refuse automated downloads
+	if [ ! -f "$C/musl-COPYRIGHT.txt" ]; then
+		curl -fsSL -o "$C/musl.tar.gz" "https://musl.libc.org/releases/musl-${MUSL#v}.tar.gz"
+		tar -xzOf "$C/musl.tar.gz" "musl-${MUSL#v}/COPYRIGHT" > "$C/musl-COPYRIGHT.txt.tmp"
+		mv "$C/musl-COPYRIGHT.txt.tmp" "$C/musl-COPYRIGHT.txt"
+	fi
+	echo "$MUSL_SHA256  $C/musl-COPYRIGHT.txt" | sha256sum -c - >/dev/null || { echo "notices: musl's COPYRIGHT: wrong sha256" >&2; exit 1; }
 	R=$(rustc --print sysroot)/share/doc/rust/licenses
 	{
 		echo "gspl-encode ($ARCH-unknown-linux-musl, linked statically): notices of the third-party code compiled in."
