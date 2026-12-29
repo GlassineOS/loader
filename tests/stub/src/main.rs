@@ -32,7 +32,14 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 fn say(s: &str) {
-    let Ok(h) = boot::get_handle_for_protocol::<Serial>() else { return };
+    let Ok(h) = boot::get_handle_for_protocol::<Serial>() else {
+        // U-Boot (32-bit ARM) has no serial protocol; its console is the serial line.
+        #[cfg(target_arch = "arm")]
+        uefi::system::with_stdout(|o| {
+            let _ = writeln!(o, "{s}\r");
+        });
+        return;
+    };
     let p = OpenProtocolParams { handle: h, agent: boot::image_handle(), controller: None };
     if let Ok(mut ser) = unsafe { boot::open_protocol::<Serial>(p, OpenProtocolAttributes::GetProtocol) } {
         let _ = ser.write(s.as_bytes());
