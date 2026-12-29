@@ -1,0 +1,49 @@
+diff --git a/arch/arm/mach-imx/mx6/Kconfig b/arch/arm/mach-imx/mx6/Kconfig
+index cc6369db..dd227b51 100644
+--- a/arch/arm/mach-imx/mx6/Kconfig
++++ b/arch/arm/mach-imx/mx6/Kconfig
+@@ -376,6 +376,10 @@ config TARGET_MX6SABRESD
+ 	select FSL_CAAM
+ 	select ARCH_MISC_INIT
+ 
++config TARGET_NTX_IMX6SL
++	bool "Netronix i.MX6SL e-reader, behind the maker's bootloader"
++	depends on MX6SL
++
+ config TARGET_MX6SLEVK
+ 	bool "mx6slevk"
+ 	depends on MX6SL
+@@ -722,6 +726,7 @@ source "board/engicam/imx6ul/Kconfig"
+ source "board/nxp/mx6memcal/Kconfig"
+ source "board/nxp/mx6sabreauto/Kconfig"
+ source "board/nxp/mx6sabresd/Kconfig"
++source "board/glassine/ntx-imx6sl/Kconfig"
+ source "board/nxp/mx6slevk/Kconfig"
+ source "board/nxp/mx6sllevk/Kconfig"
+ source "board/nxp/mx6sxsabresd/Kconfig"
+diff --git a/arch/arm/mach-imx/mx6/soc.c b/arch/arm/mach-imx/mx6/soc.c
+index 02df8615..d0335122 100644
+--- a/arch/arm/mach-imx/mx6/soc.c
++++ b/arch/arm/mach-imx/mx6/soc.c
+@@ -563,6 +563,10 @@ int board_postclk_init(void)
+ 	if (is_mx6sll())
+ 		return 0;
+ 
++	/* behind a bootloader that has set it already */
++	if (IS_ENABLED(CONFIG_TARGET_NTX_IMX6SL))
++		return 0;
++
+ 	set_ldo_voltage(LDO_SOC, 1175);	/* Set VDDSOC to 1.175V */
+ 
+ 	return 0;
+@@ -618,6 +622,10 @@ void s_init(void)
+ 	u32 mask528;
+ 	u32 reg, periph1, periph2;
+ 
++	/* the bootloader before us has done it, and the memory runs from these */
++	if (IS_ENABLED(CONFIG_TARGET_NTX_IMX6SL))
++		return;
++
+ 	if (is_mx6sx() || is_mx6ul() || is_mx6ull() || is_mx6sll())
+ 		return;
+ 

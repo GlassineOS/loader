@@ -1,0 +1,12 @@
+if TARGET_NTX_IMX6SL
+
+config SYS_BOARD
+	default "ntx-imx6sl"
+
+config SYS_VENDOR
+	default "glassine"
+
+config SYS_CONFIG_NAME
+	default "ntx-imx6sl"
+
+endif
