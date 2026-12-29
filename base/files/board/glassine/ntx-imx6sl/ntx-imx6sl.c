@@ -3,7 +3,7 @@
  * Netronix i.MX6SL e-readers, started by the maker's bootloader: memory, clocks
  * and voltages are set up already and stay as they are.
  */
-#include <asm/arch/sys_proto.h>
+#include <fdtdec.h>
 #include <asm/global_data.h>
 
 DECLARE_GLOBAL_DATA_PTR;
@@ -18,8 +18,13 @@ void iram_log(const char *s, int n);
 int dram_init(void)
 {
 	MARK("dram_init");
-	gd->ram_size = imx_ddr_size();
-	return 0;
+	/* not imx_ddr_size(): the memory controller is set up for 1 GiB, 512 MiB are there */
+	return fdtdec_setup_mem_size_base();
+}
+
+int dram_init_banksize(void)
+{
+	return fdtdec_setup_memory_banksize();
 }
 
 int board_init(void)
