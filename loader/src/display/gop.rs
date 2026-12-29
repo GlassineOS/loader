@@ -24,9 +24,14 @@ pub fn all() -> Vec<Gop> {
     };
     // Only a GOP whose Mode is where the standard puts it and passes the checks of
     // `fwgop`: uefi-rs reads the Mode at +0x18, which an extended GOP uses for code.
+    #[cfg(target_pointer_width = "64")]
     let ram = crate::fwgop::Ram::read();
+    #[cfg(target_pointer_width = "64")]
     let images = crate::fwgop::Images::read(&ram);
     for &h in handles.iter() {
+        // The extended layout that check is for is a 64-bit firmware's, and the check reads
+        // 64-bit words.
+        #[cfg(target_pointer_width = "64")]
         match crate::fwgop::inspect(&ram, &images, h) {
             Some(g) if g.layout == crate::fwgop::Layout::Standard => {}
             g => {

@@ -1,12 +1,13 @@
 # GlassineOS loader
 
 The boot loader GlassineOS installs on UEFI PCs (x86-64; the same program builds for
-arm64 UEFI machines). It is an EFI program written in Rust that draws with
+arm64 UEFI machines, and for 32-bit ARM under U-Boot's UEFI). It is an EFI program written in Rust that draws with
 [LVGL](https://lvgl.io).
 
 GlassineOS is a hobby project, written largely with AI coding agents and not reviewed by
 subsystem experts. **Nothing here has run on a real PC.** Every behaviour below is tested
-in QEMU with OVMF (and the default start and the list with AAVMF on arm64) only.
+in QEMU with OVMF (and the default start and the list with AAVMF on arm64, and the start
+decisions without a display with U-Boot on 32-bit ARM) only.
 
 What it does is specified in GlassineOS/boot, and its own spec maps to those
 requirements ([`specs/001-uefi-loader/spec.md`](specs/001-uefi-loader/spec.md)):
@@ -29,14 +30,15 @@ requirements ([`specs/001-uefi-loader/spec.md`](specs/001-uefi-loader/spec.md)):
    draws it; else the splash, else the default splash. With several displays, the splash
    on each and no override.
 4. Shows the key line for 2 s (5 s after an unmarked start) and restores the picture.
-   Space opens the list: GlassineOS, the previous deployment, more deployments, the
-   previous kernel, the recovery. (The firmware's set-up of 010 FR-039 is left out:
-   spec 001 FR-033.)
+   With `key_wait=0` in the record (no keyboard) there is neither. Space opens the list:
+   GlassineOS, the previous deployment, more deployments, the previous kernel, the
+   recovery. (The firmware's set-up of 010 FR-039 is left out: spec 001 FR-033.)
 5. Picks the set (a request, else by the count of unmarked starts: below 3 the default,
    at 3 the previous set, above the recovery), writes the other slot of the record
    (flush, read back), checks the set (`set.rec` and its sum, the sizes and sha256 of
-   `vmlinuz` and `initrd`, read whole) and starts the kernel from that memory, the
-   initramfs through LoadFile2. A set that fails goes to the next choice; when nothing
+   `vmlinuz`, `initrd` and, where the set has one, `dtb`, read whole) and starts the
+   kernel from that memory, the initramfs through LoadFile2, the device tree as the
+   EFI configuration table. A set that fails goes to the next choice; when nothing
    starts, a message names the boot partition and the loader returns to the firmware.
 
 ## Under a parent bootloader
@@ -63,6 +65,26 @@ consoles, input devices, file systems, the I2C and GPIO protocols and the touch 
 levels) to the partition. The QEMU cases run it under a stand-in parent
 (`tests/parent`) that starts it as the ABL does.
 
+## 32-bit ARM
+
+For devices without UEFI, where a small U-Boot gives it (GlassineOS/boot spec 018;
+the U-Boot is in [base/](base/README.md)). `make ARCH=armv7` builds `target/armv7-unknown-uefi/release/glassine-loader.efi`.
+
+- Rust has no 32-bit ARM UEFI target, and its LLVM can't compile for the Windows-style
+  one that would give a PE directly. So the program is linked as a position-independent
+  ELF (`thumbv7a-none-eabi`, `efi/armv7.ld`) and `tools/elf2efi.py` makes the EFI image of
+  it. `core` is built from source for that (`rust-src`, `RUSTC_BOOTSTRAP=1` with the
+  pinned stable compiler; `docker/Dockerfile.armv7`).
+- The clock is the processor's cycle counter, calibrated against `Stall()`: a Cortex-A9
+  has no generic timer.
+- U-Boot has no serial I/O protocol, so log lines go to its console, which must then be
+  the serial line only.
+- Not there yet: a display (U-Boot's graphics output has no device path, so the loader
+  skips it), and the hand-back mode, whose firmware probes are a 64-bit firmware's.
+- `make test ARCH=armv7` runs the cases that need no display, with the untouched U-Boot
+  release for `qemu_arm_defconfig` (`make base BASE=plain`, or `UBOOT=<file>`). That build
+  writes `\ubootefi.var` to the partition; the base layer does not.
+
 ## Layout
 
 - `core/`: what the loader decides, reads and writes, with no firmware calls (`no_std`):
@@ -80,8 +102,9 @@ levels) to the partition. The QEMU cases run it under a stand-in parent
   for the hibernate preview; `--check FILE` checks an image as the loader does. Built by
   `make` for the build host (`target/release/gspl-encode`). `tools/mksplash.py` writes
   format 1 for the tests that keep it.
-- `tests/stub/`: a stand-in kernel that prints its command line and the sum of the
-  initramfs it gets, for the QEMU tests; with `stub.answer=`, a broken loader.
+- `tests/stub/`: a stand-in kernel that prints its command line and the sums of the
+  initramfs and device tree it gets, for the QEMU tests; with `stub.answer=`, a broken
+  loader.
 - `tests/parent/`: a stand-in parent bootloader for the hand-back cases.
 - `tests/mkboot/`: writes a boot partition with the installer's own code
   (GlassineOS/installer `core/src/pc_boot.rs` and `fat.rs`, pinned).
@@ -95,9 +118,13 @@ Everything runs in Docker; the host needs Docker, make and git.
 ```sh
 make                       # target/x86_64-unknown-uefi/release/glassine-loader.efi
 make ARCH=aarch64          # target/aarch64-unknown-uefi/release/glassine-loader.efi
+make ARCH=armv7            # target/armv7-unknown-uefi/release/glassine-loader.efi
 make check                 # host tests of core/
 make test                  # QEMU + OVMF cases; frames and serial logs in out/test/
 make test ARCH=aarch64     # QEMU virt + AAVMF cases
+make test ARCH=armv7       # QEMU virt + U-Boot cases (32-bit ARM, above)
+make base                  # out/base/*/u-boot.bin: the base layer (base/README.md)
+make test-base             # the base layer in QEMU
 make test CASES=trial_request
 make test-fw2              # the x86_64 cases again with Alpine's OVMF (another EDK2 release)
 make clean                 # target/, out/

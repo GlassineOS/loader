@@ -11,6 +11,8 @@ pub const CMDLINE_MAX: usize = 1920;
 pub const DEPLOY_ONCE: &str = "glassine.deploy.once=";
 /// The largest `set.rec` read.
 pub const SET_REC_MAX: u64 = 64 << 10;
+/// The largest device tree of a set.
+pub const DTB_MAX: u64 = 1 << 20;
 
 /// What a valid `set.rec` says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +23,8 @@ pub struct SetRec {
     pub kernel_size: u64,
     /// sha256 and size; `None` only for a recovery image without one.
     pub initrd: Option<(String, u64)>,
+    /// sha256 and size of the set's own device tree, when it has one.
+    pub dtb: Option<(String, u64)>,
     pub cmdline: String,
 }
 
@@ -32,6 +36,8 @@ pub enum Bad {
     KernelSha,
     KernelSize,
     Initrd,
+    /// Only one of the two keys, or one of them is wrong, or larger than [`DTB_MAX`].
+    Dtb,
     /// The command line is too long, lacks one of its three keys or holds the
     /// loader's.
     Cmdline(&'static str),
@@ -77,6 +83,15 @@ pub fn parse(b: &[u8], dir_name: &str, recovery: bool) -> Result<SetRec, Bad> {
         }
         Some((isha.to_string(), size(isize).ok_or(Bad::Initrd)?))
     };
+    let (dsha, dsize) = (r.get("dtb_sha256"), r.get("dtb_size"));
+    let dtb = if dsha.is_empty() && dsize.is_empty() {
+        None
+    } else {
+        if !is_sha(dsha) {
+            return Err(Bad::Dtb);
+        }
+        Some((dsha.to_string(), size(dsize).filter(|&n| n <= DTB_MAX).ok_or(Bad::Dtb)?))
+    };
     let cmdline = r.get("cmdline");
     check_cmdline(cmdline, id)?;
     Ok(SetRec {
@@ -85,6 +100,7 @@ pub fn parse(b: &[u8], dir_name: &str, recovery: bool) -> Result<SetRec, Bad> {
         kernel_sha256: r.get("kernel_sha256").to_string(),
         kernel_size,
         initrd,
+        dtb,
         cmdline: cmdline.to_string(),
     })
 }
@@ -110,6 +126,12 @@ fn check_cmdline(c: &str, id: &str) -> Result<(), Bad> {
         return Err(Bad::Cmdline("holds glassine.deploy.once="));
     }
     Ok(())
+}
+
+/// Is `b` a flattened device tree: the magic, and a total size that is the file's.
+pub fn is_fdt(b: &[u8]) -> bool {
+    // The header is 40 bytes; its words are big-endian.
+    b.len() >= 40 && b[..4] == [0xd0, 0x0d, 0xfe, 0xed] && u32::from_be_bytes([b[4], b[5], b[6], b[7]]) as usize == b.len()
 }
 
 /// The command line a set starts with: its own, and the one-shot deployment request
@@ -182,6 +204,36 @@ mod tests {
         let c = parse(SET, id, false).unwrap().cmdline;
         let pad = "a".repeat(CMDLINE_MAX - c.len() + "quiet".len());
         assert!(parse(with(&b.replace("quiet", &pad)).as_bytes(), id, false).is_ok());
+    }
+
+    #[test]
+    fn a_device_tree_takes_both_keys() {
+        let id = "1abb421e678cbd3b";
+        let b = body(SET);
+        assert!(parse(SET, id, false).unwrap().dtb.is_none());
+        let sha = "a".repeat(64);
+        let add = |keys: &str| parse(with(&b.replace("cmdline=", &format!("{keys}cmdline="))).as_bytes(), id, false);
+        let s = add(&format!("dtb_sha256={sha}\ndtb_size=1048576\n")).unwrap();
+        assert_eq!(s.dtb, Some((sha.clone(), DTB_MAX)));
+        assert_eq!(add("dtb_sha256=\ndtb_size=\n").unwrap().dtb, None);
+        for keys in [
+            format!("dtb_sha256={sha}\n"),
+            "dtb_size=100\n".into(),
+            format!("dtb_sha256={sha}x\ndtb_size=100\n"),
+            format!("dtb_sha256={sha}\ndtb_size=1x\n"),
+            format!("dtb_sha256={sha}\ndtb_size=1048577\n"),
+        ] {
+            assert_eq!(add(&keys).unwrap_err(), Bad::Dtb, "{keys}");
+        }
+    }
+
+    #[test]
+    fn mbr_partition_identities_are_taken() {
+        let id = "1abb421e678cbd3b";
+        let cmd = format!("glassine.system=PARTUUID=1234abcd-01 glassine.userdata=PARTUUID=1234abcd-02 glassine.img={id}");
+        let b = body(SET);
+        let old = parse(SET, id, false).unwrap().cmdline;
+        assert_eq!(parse(with(&b.replace(&old, &cmd)).as_bytes(), id, false).unwrap().cmdline, cmd);
     }
 
     #[test]

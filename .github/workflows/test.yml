@@ -34,6 +34,24 @@ jobs:
             out/test/*/serial.log
             out/test/results-*.json
           retention-days: 14
+  armv7:
+    name: 32-bit ARM and the base layer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make base
+      - run: make loader ARCH=armv7
+      - run: make test ARCH=armv7
+      - run: make test-base
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-armv7
+          path: |
+            out/test/*/serial.log
+            out/test/base/*.log
+            out/test/results-*.json
+          retention-days: 14
   qemu-fw2:
     # the x86_64 cases with another EDK2 release than the build image's (Alpine's ovmf)
     name: QEMU x86_64 (Alpine OVMF)

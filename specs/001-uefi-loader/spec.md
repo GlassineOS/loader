@@ -21,7 +21,7 @@ GlassineOS/boot owns what a PC's loader does and the bytes it reads and writes:
 
 This spec is the loader's own. It says how the loader meets those documents, which of
 their requirements it carries (by their numbers), and how it reads them where they leave
-a choice. It pins boot at commit `cc179dc0fe85538e7f18c01a50903e96abd391a9`, and the image
+a choice. It pins boot at commit `6e3e9cf0d8206a142df838c5a60721eb65011e7f`, and the image
 format at `301b4a5a18bdb0e4f37b780866e1f6ced05e02a0` (format 2). Where the
 documents and this spec differ, the documents win and this spec is corrected.
 
@@ -239,6 +239,22 @@ the loader starts nothing, writes nothing, says why on screen, and returns to th
 - **FR-034** No keyboard, or no display, never stops a start: without a display, a key
   pressed in the wait is logged and the loader starts what it would have started
   without it.
+
+### Behind a base layer
+
+`boot-partition.md` "A FAT area behind a base layer".
+
+- **FR-037** A set may hold `dtb`, named by `dtb_sha256` and `dtb_size` in `set.rec`:
+  both or neither, at most 1 MiB. With them the set checks only when `dtb` also has that
+  size and sum and is a flattened device tree (magic `d00dfeed`, total size the file's).
+  The kernel gets those bytes as the configuration table `EFI_DTB_TABLE_GUID`, in ACPI
+  reclaim memory, installed right before its start; the firmware's table is put back if
+  the start returns. `EFI_DT_FIXUP_PROTOCOL` is not used. A set without them starts as
+  before.
+- **FR-038** With `key_wait=0` in the loader record there is no wait for a key and no
+  key line; absent or any other value, FR-028. Writes keep the key (FR-005).
+- **FR-039** The volume may be a FAT16 file system that is a whole disk, with no
+  partition table.
 
 ### Secure Boot
 

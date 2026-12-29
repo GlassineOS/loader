@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """QEMU tests of the loader, with OVMF (x86-64) and AAVMF (arm64) from the build image's
-Debian packages. Runs inside the build image (make test).
+Debian packages, and on 32-bit ARM with U-Boot's UEFI (.tmp/u-boot.bin, built from the
+official source for qemu_arm; no display, so no frames). Runs inside the build image
+(make test).
 
 Each case writes a GPT disk whose one partition is the boot partition, written by the
 installer's own code (tests/mkboot, GlassineOS/installer pinned), changes it with
@@ -10,13 +12,14 @@ markers and the test kernel's (tests/stub), grabs frames with QMP screendump and
 checks them pixel for pixel, and reads the loader record back after the start.
 Frames and serial logs land in out/test/<case>/.
 
-  run.py [--arch x86_64|aarch64] [CASE ...]
+  run.py [--arch x86_64|aarch64|armv7] [CASE ...]
 """
 import argparse
 import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -62,6 +65,19 @@ ARCHES = {
         "vars": "/usr/share/AAVMF/AAVMF_VARS.fd",
         "display": ["-device", f"virtio-gpu-pci,id=vga0,xres={W},yres={H}", "-device", "qemu-xhci", "-device", "usb-kbd"],
         "kvm": os.uname().machine == "aarch64",
+    },
+    "armv7": {
+        "target": "armv7-unknown-uefi",
+        "name": "armv7",
+        "qemu": ["qemu-system-arm", "-machine", "virt", "-cpu", "cortex-a15", "-m", "512"],
+        "bios": os.path.join(ROOT, ".tmp", "u-boot.bin"),
+        "display": [],
+        "kvm": False,
+        "screen": False,
+        # The installer knows no 32-bit ARM: its arm64 partition, the loader's
+        # removable-media path renamed.
+        "installer_name": "arm64",
+        "boot_file": ("BOOTAA64.EFI", "BOOTARM.EFI"),
     },
 }
 A = ARCHES["x86_64"]
@@ -135,16 +151,18 @@ def set_record(lines, changes):
     return lines
 
 
-def set_rec(kernel, initrd, base, release="test"):
-    """A set's id, set.rec and command line, as installer pc_boot::KernelSet makes them."""
+def set_rec(kernel, initrd, base, release="test", dtb=None):
+    """A set's id, set.rec and command line, as installer pc_boot::KernelSet makes them;
+    with a device tree, its two keys and a fourth line in the id (boot-partition.md)."""
     ks = sha(kernel)
     isha = sha(initrd) if initrd is not None else ""
-    sid = sha(f"{ks}\n{isha}\n{base}\n".encode())[:16]
+    fourth, keys = (f"{sha(dtb)}\n", f"dtb_sha256={sha(dtb)}\ndtb_size={len(dtb)}\n") if dtb else ("", "")
+    sid = sha(f"{ks}\n{isha}\n{base}\n{fourth}".encode())[:16]
     words = ([base] if base else []) + [f"glassine.system=PARTUUID={SYSTEM}", f"glassine.userdata=PARTUUID={USERDATA}", f"glassine.img={sid}"]
     cmd = " ".join(words)
     isize = str(len(initrd)) if initrd is not None else ""
     rec = checked(f"format=1\nid={sid}\nrelease={release}\nkernel_sha256={ks}\nkernel_size={len(kernel)}\n"
-                  f"initrd_sha256={isha}\ninitrd_size={isize}\ncmdline={cmd}\ninitramfs=\n").encode()
+                  f"initrd_sha256={isha}\ninitrd_size={isize}\n{keys}cmdline={cmd}\ninitramfs=\n").encode()
     return sid, rec, cmd
 
 
@@ -182,10 +200,13 @@ class Disk:
             sp = os.path.join(tmp, "splash")
             with open(sp, "wb") as f:
                 f.write(splash)
-        out = run(MKBOOT, path, str(PART_OFF), str(PART_SIZE), PARTUUID, A["name"], files["loader"], files["kernel"],
+        out = run(MKBOOT, path, str(PART_OFF), str(PART_SIZE), PARTUUID, A.get("installer_name", A["name"]), files["loader"], files["kernel"],
                   files["initramfs"], files["board"], files["recovery"], "-", RECOVERY_CMDLINE, sp, SYSTEM, USERDATA,
                   text=True).stdout
         self.info = dict(line.split("=", 1) for line in out.splitlines())
+        if "boot_file" in A:
+            old, new = A["boot_file"]
+            run("mren", "-i", self.img(), "::/EFI/BOOT/" + old, "::/EFI/BOOT/" + new)
         for p in list(files.values()) + ([sp] if sp != "-" else []):
             os.remove(p)
         os.rmdir(tmp)
@@ -241,22 +262,50 @@ class Disk:
         for s in "ab":
             self.put(f"glassine/loader.{s}", slot_bytes(lines))
 
-    def add_set(self, initrd, base="console=ttyS0 quiet stub.hold=1500", kernel=None, where="sets"):
+    def add_set(self, initrd, base="console=ttyS0 quiet stub.hold=1500", kernel=None, where="sets", dtb=None):
         kernel = kernel or self.kernel
-        sid, rec, cmd = set_rec(kernel, initrd, base)
+        sid, rec, cmd = set_rec(kernel, initrd, base, dtb=dtb)
         d = f"glassine/{where}/{sid}"
         self.put(f"{d}/vmlinuz", kernel)
         if initrd is not None:
             self.put(f"{d}/initrd", initrd)
+        if dtb is not None:
+            self.put(f"{d}/dtb", dtb)
         self.put(f"{d}/set.rec", rec)
         return {"id": sid, "rec": sha(rec), "cmdline": cmd, "initrd": initrd}
 
     def digest(self):
         h = hashlib.sha256()
+        if "bios" in A:
+            # U-Boot keeps its own variables in \ubootefi.var there: the files but that one.
+            listing = run("mdir", "-/", "-b", "-i", self.img(), "::/", text=True).stdout
+            for p in sorted(x for x in listing.splitlines() if not x.endswith(("/", "/ubootefi.var"))):
+                h.update(p.encode() + b"\0" + sha(self.get(p.removeprefix("::/"))).encode())
+            return h.hexdigest()
         with open(self.path, "rb") as f:
             f.seek(PART_OFF)
             h.update(f.read(PART_SIZE))
         return h.hexdigest()
+
+
+class BareDisk(Disk):
+    """The files of `src` on a 30 MiB FAT16 file system that is the whole disk: what a
+    base layer shows of a FAT area (boot-partition.md, "A FAT area behind a base layer")."""
+
+    def __init__(self, path, src):
+        self.path, self.info, self.kernel = path, src.info, src.kernel
+        if os.path.exists(path):
+            os.remove(path)
+        run("mkfs.fat", "-C", "-F", "16", "-n", "GLASSINE", path, str(30 << 10))
+        tmp = path + ".files"
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        run("mcopy", "-s", "-i", src.img(), "::/EFI", "::/glassine", tmp)
+        run("mcopy", "-s", "-i", self.img(), tmp + "/EFI", tmp + "/glassine", "::/")
+        shutil.rmtree(tmp)
+
+    def img(self):
+        return self.path
 
 
 # ---------------------------------------------------------------- QEMU
@@ -268,9 +317,14 @@ class VM:
         os.makedirs(self.dir, exist_ok=True)
         self.serial = os.path.join(self.dir, "serial.log")
         self.qmp_path = os.path.join(self.dir, "qmp.sock")
-        vf = os.path.join(self.dir, "vars.fd")
-        with open(vars_fd or A["vars"], "rb") as s, open(vf, "wb") as d:
-            d.write(s.read())
+        if "bios" in A:
+            firmware = ["-bios", A["bios"]]
+        else:
+            vf = os.path.join(self.dir, "vars.fd")
+            with open(vars_fd or A["vars"], "rb") as s, open(vf, "wb") as d:
+                d.write(s.read())
+            firmware = ["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={code or A['code']}",
+                        "-drive", f"if=pflash,format=raw,unit=1,file={vf}"]
         for p in (self.serial, self.qmp_path):
             if os.path.exists(p):
                 os.remove(p)
@@ -278,8 +332,7 @@ class VM:
         kvm = A["kvm"] and os.access("/dev/kvm", os.R_OK | os.W_OK)
         cmd = list(A["qemu"]) + list(machine_extra) + [
             "-accel", "kvm" if kvm else "tcg", "-nodefaults", "-display", "none",
-            "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={code or A['code']}",
-            "-drive", f"if=pflash,format=raw,unit=1,file={vf}",
+            *firmware,
             "-drive", f"file={disk.path},format=raw,if=none,id=d0{ro}", "-device", "virtio-blk-pci,drive=d0",
             "-serial", f"file:{self.serial}", "-qmp", f"unix:{self.qmp_path},server=on,wait=off",
             "-net", "none", "-no-reboot",
@@ -360,6 +413,16 @@ def stub(vm):
     cmd = re.findall(r"STUB_CMDLINE: ([^\r\n]*)", log)[-1]
     ird = re.findall(r"STUB_INITRD: ([^\r\n]*)", log)[-1]
     return cmd, ird
+
+
+def dtbs(vm):
+    """What each test kernel found in the device tree's configuration table."""
+    return re.findall(r"STUB_DTB: ([^\r\n]*)", vm.log())
+
+
+def fdt(n):
+    """A device tree as far as the loader looks: the magic, its own size, then bytes."""
+    return struct.pack(">II", 0xD00DFEED, n) + bytes(i % 251 for i in range(n - 8))
 
 
 def initrd_line(b):
@@ -539,17 +602,22 @@ def boot_once(name, d, **kw):
     return vm, cmd, ird
 
 
-@case("x86_64", "aarch64")
+def with_screen():
+    return A.get("screen", True)
+
+
+@case("x86_64", "aarch64", "armv7")
 def default_start_reaches_the_kernel():
     """010 FR-006/FR-007/FR-011, Scenario 1: the installer's partition; the default set
     starts from checked memory with its own command line; the start is counted."""
     d = installed("default")
     vm = VM("default", d)
-    vm.wait("HINT_SHOWN")
-    assert_hint_only(vm.shot("hint"), WANT_DEFAULT, "default splash + key line")
-    vm.wait("HINT_HIDDEN")
-    vm.wait("START_KERNEL")
-    assert_exact(vm.shot("kernel"), WANT_DEFAULT, "the default splash, scaled, through the start")
+    if with_screen():
+        vm.wait("HINT_SHOWN")
+        assert_hint_only(vm.shot("hint"), WANT_DEFAULT, "default splash + key line")
+        vm.wait("HINT_HIDDEN")
+        vm.wait("START_KERNEL")
+        assert_exact(vm.shot("kernel"), WANT_DEFAULT, "the default splash, scaled, through the start")
     cmd, ird = stub(vm)
     vm.finish()
     assert cmd == d.info["cmdline"], cmd
@@ -559,7 +627,7 @@ def default_start_reaches_the_kernel():
     assert d.get("glassine/loader.a") == slot_bytes(read_slot(d.get("glassine/loader.a"))[1]), "slot a untouched"
 
 
-@case()
+@case("x86_64", "armv7")
 def three_unmarked_starts_then_previous_then_recovery():
     """010 FR-011, FR-015, Scenario 5: three counted starts, then the previous set
     (started_why=limit), then the recovery, which writes nothing."""
@@ -583,7 +651,7 @@ def three_unmarked_starts_then_previous_then_recovery():
     assert "WAIT_START 5000 ms" in vm.log(), "the longer wait after unmarked starts"
 
 
-@case()
+@case("x86_64", "armv7")
 def trial_request():
     """010 FR-009, FR-010, Scenario 3: request=trial is cleared durably, then the trial
     set starts, uncounted; the next start is the default set."""
@@ -600,7 +668,7 @@ def trial_request():
     assert cmd == d.info["cmdline"], cmd
 
 
-@case()
+@case("x86_64", "armv7")
 def recovery_request():
     """010 FR-024, boot-partition "Keys": request=recovery is cleared and the recovery
     starts, uncounted."""
@@ -612,7 +680,7 @@ def recovery_request():
     assert (slot, seq, r["request"], r["unmarked"]) == (1, 2, "", "2"), r
 
 
-@case()
+@case("x86_64", "armv7")
 def damaged_slot_b_leaves_slot_a():
     """010 FR-008: slot b with a higher seq but a failed check counts as absent; slot a
     is used without its request, and the loader's write drops the request."""
@@ -660,7 +728,7 @@ def bad_kernel_sha_falls_back():
     assert "STUB_START" not in vm.log()
 
 
-@case()
+@case("x86_64", "armv7")
 def kernel_that_returns_gives_the_next_choice():
     """010 FR-007, FR-016: a kernel that returns; the next choice starts with its own
     initramfs (nothing of the first left installed), counted once."""
@@ -671,6 +739,69 @@ def kernel_that_returns_gives_the_next_choice():
     assert "STUB_RETURN" in vm.log()
     assert cmd == prev["cmdline"] and ird == initrd_line(prev["initrd"]), (cmd, ird)
     slot, seq, r, _ = d.record()
+    assert (seq, r["unmarked"], r["started"]) == (2, "1", d.info["set"]), r
+
+
+def with_dtb_set(name, base="console=ttyS0 quiet stub.hold=500", damage=False):
+    """The installer's partition with a set that has a device tree as the default, and
+    the installer's set as the previous one."""
+    d = installed(name)
+    tree = fdt(3000)
+    s = d.add_set(b"initrd of the dtb set", base=base, dtb=tree)
+    if damage:
+        d.put(f"glassine/sets/{s['id']}/dtb", tree[:-1] + bytes([tree[-1] ^ 1]))
+    d.write_both({"default": s["id"], "default_rec": s["rec"], "previous": d.info["set"],
+                  "previous_rec": d.info["set_rec_sha256"]})
+    return d, s, f"size={len(tree)} sha256={sha(tree)}"
+
+
+@case("armv7")
+def a_sets_device_tree_reaches_the_kernel():
+    """A set with `dtb`: the kernel finds those bytes in the configuration table."""
+    d, s, tree = with_dtb_set("dtb")
+    vm, cmd, _ = boot_once("dtb", d)
+    assert cmd == s["cmdline"] and dtbs(vm) == [tree], (cmd, dtbs(vm))
+
+
+@case("armv7")
+def a_damaged_device_tree_falls_back():
+    """A `dtb` that fails its sum: the previous set, with the firmware's own table."""
+    d, s, tree = with_dtb_set("dtb-damaged", damage=True)
+    vm, cmd, _ = boot_once("dtb-damaged", d)
+    assert f"CHECK_FAILED default {s['id']}" in vm.log() and cmd == d.info["cmdline"], cmd
+    got = dtbs(vm)
+    assert len(got) == 1 and got[0] not in (tree, "none"), got
+
+
+@case("armv7")
+def the_firmwares_device_tree_comes_back():
+    """A kernel with a `dtb` that returns: the next one finds the firmware's table."""
+    d, s, tree = with_dtb_set("dtb-returns", base="console=ttyS0 quiet stub.return")
+    vm, cmd, _ = boot_once("dtb-returns", d)
+    got = dtbs(vm)
+    assert cmd == d.info["cmdline"] and len(got) == 2 and got[0] == tree and got[1] not in (tree, "none"), got
+
+
+@case("armv7")
+def key_wait_0_starts_at_once():
+    """No keyboard: `key_wait=0` waits for nothing, and the writes keep it."""
+    d = installed("no-wait")
+    d.write_both({"key_wait": "0"})
+    vm, cmd, _ = boot_once("no-wait", d)
+    ms = int(re.search(r"\[loader +(\d+)\] START default", vm.log()).group(1))
+    assert "WAIT_START" not in vm.log() and ms < 1000, ms
+    _, seq, r, _ = d.record()
+    assert cmd == d.info["cmdline"] and (seq, r["key_wait"], r["unmarked"]) == (2, "0", "1"), r
+
+
+@case("armv7")
+def a_bare_fat16_disk_starts():
+    """No partition table around the volume, so no partition node in its device path."""
+    d = BareDisk(disk_path("bare-fat16"), installed("bare-source"))
+    vm, cmd, ird = boot_once("bare-fat16", d)
+    assert "no device path" not in vm.log()
+    assert cmd == d.info["cmdline"] and ird == f"size={d.info['initrd_size']} sha256={d.info['initrd_sha256']}", (cmd, ird)
+    _, seq, r, _ = d.record()
     assert (seq, r["unmarked"], r["started"]) == (2, "1", d.info["set"]), r
 
 
@@ -926,7 +1057,7 @@ def recovery_by_key():
     assert d.digest() == before
 
 
-@case()
+@case("x86_64", "armv7")
 def no_record_starts_the_recovery():
     """010 FR-008, boot-partition "What the loader does with it": both slots gone; the
     recovery is found by its own record."""
@@ -940,7 +1071,7 @@ def no_record_starts_the_recovery():
     assert d.digest() == before
 
 
-@case()
+@case("x86_64", "armv7")
 def power_cut_after_each_write():
     """Constitution "Tests and hardware": the power cut right after the count write and
     right after the override's removal; the next start reads the new record and shows
@@ -958,8 +1089,9 @@ def power_cut_after_each_write():
     slot, seq, r, _ = d.record()
     assert (slot, seq, r["unmarked"]) == (1, 2, "1"), r
     vm = VM("cut-3", d)
-    vm.wait("HINT_HIDDEN")
-    assert_exact(vm.shot("splash"), WANT_SPLASH, "the splash after the cuts")
+    if with_screen():
+        vm.wait("HINT_HIDDEN")
+        assert_exact(vm.shot("splash"), WANT_SPLASH, "the splash after the cuts")
     stub(vm)
     vm.finish()
     assert d.record()[:2] == (0, 3)
@@ -2646,8 +2778,9 @@ def main():
     a = ap.parse_args()
     A = ARCHES[a.arch]
     # another build of the firmware (QTEST_FW_CODE, QTEST_FW_VARS: paths in the container)
-    A["code"] = os.environ.get("QTEST_FW_CODE") or A["code"]
-    A["vars"] = os.environ.get("QTEST_FW_VARS") or A["vars"]
+    if "bios" not in A:
+        A["code"] = os.environ.get("QTEST_FW_CODE") or A["code"]
+        A["vars"] = os.environ.get("QTEST_FW_VARS") or A["vars"]
     pictures()
     os.makedirs(OUT, exist_ok=True)
     for c in CASES:

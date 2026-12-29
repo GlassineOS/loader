@@ -254,13 +254,16 @@ fn main() -> Status {
     let modes: Vec<(u32, u32)> = screen.displays.iter().map(|d| d.size()).collect();
     let pick = plan::pick_picture(&mut vol, &modes);
     let drawn = draw(&mut screen, pick);
-    if drawn {
+    // 0: the record says there is no key to wait for.
+    let wait = plan::wait_ms(rec.as_ref());
+    let hint = drawn && wait > 0;
+    if hint {
         ui::show_hint(HINT);
         log!("HINT_SHOWN");
     }
 
-    let key = wait_for_key(plan::wait_ms(rec.as_ref()), drawn);
-    if drawn {
+    let key = wait > 0 && wait_for_key(wait, drawn);
+    if hint {
         ui::hide_hint();
         log!("HINT_HIDDEN");
     }

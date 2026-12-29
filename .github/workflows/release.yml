@@ -7,13 +7,15 @@
 # released, with SHA256SUMS and the notices of what it has compiled in
 # (scripts/notices.sh). A 0.x version or one with a suffix is a prerelease. An existing
 # release is never replaced: other repositories pin its files by SHA-256.
+# For 32-bit ARM also glassine-loader-armv7.efi and the base layer of base/ for
+# Netronix i.MX6SL readers (U-Boot, with its source), built twice and tested the same way.
 # Pull requests that touch the build run everything but the release.
 name: release
 on:
   push:
     tags: ['v*']
   pull_request:
-    paths: [.github/workflows/release.yml, scripts/**, Makefile, docker/**, Cargo.lock, Cargo.toml, .cargo/**, rust-toolchain.toml]
+    paths: [base/**, .github/workflows/release.yml, scripts/**, Makefile, docker/**, Cargo.lock, Cargo.toml, .cargo/**, rust-toolchain.toml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -76,6 +78,54 @@ jobs:
             out/test/*/serial.log
             out/test/results-*.json
           retention-days: 14
+  armv7:
+    name: build and test armv7
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make loader ARCH=armv7
+      - run: make base
+      - name: the binaries as built, before the tests
+        run: |
+          mkdir -p dist
+          cp target/armv7-unknown-uefi/release/glassine-loader.efi dist/glassine-loader-armv7.efi
+          cp out/base/installed/u-boot.bin dist/base-ntx-imx6sl.bin
+      - run: make test ARCH=armv7
+      - run: make test-base
+      - name: the tests ran the same loader
+        run: cmp target/armv7-unknown-uefi/release/glassine-loader.efi dist/glassine-loader-armv7.efi
+      - run: make notices ARCH=armv7 && cp out/release/NOTICES-armv7.txt dist/
+      - name: the base layer's source
+        run: make base-source && cp out/base/base-ntx-imx6sl-source.tar.xz dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: loader-armv7
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-armv7
+          path: |
+            out/test/*/serial.log
+            out/test/base/*.log
+          retention-days: 14
+  rebuild-armv7:
+    name: second build armv7
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make loader ARCH=armv7
+      - run: make base BASE=installed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rebuild-armv7
+          path: |
+            target/armv7-unknown-uefi/release/glassine-loader.efi
+            out/base/installed/u-boot.bin
+          retention-days: 7
+          if-no-files-found: error
   rebuild:
     name: second build ${{ matrix.arch }}
     runs-on: ubuntu-24.04
@@ -96,7 +146,7 @@ jobs:
           if-no-files-found: error
   reproducible:
     name: both builds match
-    needs: [build, rebuild]
+    needs: [build, rebuild, armv7, rebuild-armv7]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -111,6 +161,10 @@ jobs:
             cmp "a/loader-$arch/gspl-encode-$arch-linux" "a/rebuild-$arch/$arch-unknown-linux-musl/release/gspl-encode" \
               || { echo "::error::$arch: the two builds of gspl-encode differ"; exit 1; }
           done
+          sha256sum a/loader-armv7/*.efi a/loader-armv7/*.bin a/rebuild-armv7/target/armv7-unknown-uefi/release/glassine-loader.efi a/rebuild-armv7/out/base/installed/u-boot.bin
+          cmp a/loader-armv7/glassine-loader-armv7.efi a/rebuild-armv7/target/armv7-unknown-uefi/release/glassine-loader.efi \
+            && cmp a/loader-armv7/base-ntx-imx6sl.bin a/rebuild-armv7/out/base/installed/u-boot.bin \
+            || { echo "::error::armv7: the two builds differ"; exit 1; }
   release:
     needs: [host, reproducible]
     if: startsWith(github.ref, 'refs/tags/v')
@@ -137,20 +191,23 @@ jobs:
           pre=''
           case $ver in 0.*|*-*) pre=--prerelease ;; esac
           cd dist
-          sha256sum glassine-loader-x86_64.efi glassine-loader-aarch64.efi gspl-encode-x86_64-linux gspl-encode-aarch64-linux > SHA256SUMS
+          sha256sum glassine-loader-x86_64.efi glassine-loader-aarch64.efi gspl-encode-x86_64-linux gspl-encode-aarch64-linux glassine-loader-armv7.efi base-ntx-imx6sl.bin base-ntx-imx6sl-source.tar.xz > SHA256SUMS
           cat SHA256SUMS
           cat > ../notes.md <<EOF
           The GlassineOS loader $ver for UEFI PCs, built from $GITHUB_SHA by this repository's release workflow.
 
           - \`glassine-loader-x86_64.efi\`: x86-64 UEFI (the file a GlassineOS PC release installs as \`\\EFI\\glassine\\loader.efi\`).
           - \`glassine-loader-aarch64.efi\`: arm64 UEFI.
+          - \`glassine-loader-armv7.efi\`: 32-bit ARM, for U-Boot's UEFI.
+          - \`base-ntx-imx6sl.bin\`: the base layer for Netronix i.MX6SL e-readers, a build of U-Boot (GPL-2.0-or-later and others, see its Licenses folder); \`base-ntx-imx6sl-source.tar.xz\`: its complete source as built, with our changes. Not started from a device's storage yet.
           - \`gspl-encode-x86_64-linux\`, \`gspl-encode-aarch64-linux\`: the splash image writer and checker (\`tools/gspl-encode\`), a static Linux program; its tests ran on the build host and the x86-64 one was run there; the aarch64 one is not run by this workflow.
           - \`SHA256SUMS\`, \`NOTICES-<arch>.txt\` and \`NOTICES-gspl-encode-<arch>.txt\`: the licenses of what each binary has compiled in (LVGL, TLSF, printf, the Montserrat and Font Awesome fonts under the SIL OFL 1.1, the Rust standard library, musl, the Rust crates).
 
-          Each binary was built twice on separate machines and both builds matched byte for byte; the released one passed the repository's QEMU cases (two OVMF builds on x86-64: Debian's and Alpine's; AAVMF on arm64). It is not signed: Secure Boot must be off.
+          Each binary was built twice on separate machines and both builds matched byte for byte; the released one passed the repository's QEMU cases (two OVMF builds on x86-64: Debian's and Alpine's; AAVMF on arm64; U-Boot on 32-bit ARM). It is not signed: Secure Boot must be off.
 
           **Not reviewed, and never run on a real PC.** GlassineOS is a hobby project, written largely with AI coding agents and not reviewed by subsystem experts. This loader has been tested only in QEMU with OVMF/AAVMF. Running it on real hardware is at your own risk.
           EOF
           gh release create "$TAG" --verify-tag $pre --title "glassine-loader $ver" --notes-file ../notes.md \
             glassine-loader-x86_64.efi glassine-loader-aarch64.efi gspl-encode-x86_64-linux gspl-encode-aarch64-linux \
+            glassine-loader-armv7.efi base-ntx-imx6sl.bin base-ntx-imx6sl-source.tar.xz NOTICES-armv7.txt \
             SHA256SUMS NOTICES-x86_64.txt NOTICES-aarch64.txt NOTICES-gspl-encode-x86_64.txt NOTICES-gspl-encode-aarch64.txt
