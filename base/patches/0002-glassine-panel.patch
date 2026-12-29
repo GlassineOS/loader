@@ -1,0 +1,45 @@
+--- a/cmd/Kconfig	2026-12-29 19:53:13.786535110 +0100
++++ b/cmd/Kconfig	2026-12-29 19:53:13.795521861 +0100
+@@ -2421,6 +2421,30 @@
+ 	depends on GLASSINE
+ 	default "mmc"
+ 
++config GLASSINE_PANEL
++	bool "The GlassineOS loader's picture on an e-paper panel"
++	depends on GLASSINE
++	help
++	  A portrait graphics output for the loader, shown on the panel with one
++	  full update (base/docs/panel.md).
++
++choice
++	prompt "The panel"
++	depends on GLASSINE_PANEL
++
++config GLASSINE_PANEL_EPDC
++	bool "i.MX6SL EPDC with a TPS65185"
++	depends on TARGET_NTX_IMX6SL && PINCTRL && DM_GPIO && DM_I2C
++
++config GLASSINE_PANEL_SIM
++	bool "a stand-in for the emulator"
++
++endchoice
++
++config GLASSINE_PANEL_CMD
++	bool "glassine_panel: check or test the panel by hand"
++	depends on GLASSINE_PANEL_EPDC && CMDLINE
++
+ config CMD_BLKMAP
+ 	bool "blkmap - Composable virtual block devices"
+ 	depends on BLKMAP
+--- a/cmd/Makefile	2026-12-29 19:53:13.786656111 +0100
++++ b/cmd/Makefile	2026-12-29 19:53:13.795675670 +0100
+@@ -31,6 +31,9 @@
+ obj-$(CONFIG_CMD_BINOP) += binop.o
+ obj-$(CONFIG_CMD_BLKMAP) += blkmap.o
+ obj-$(CONFIG_GLASSINE) += glassine.o
++obj-$(CONFIG_GLASSINE_PANEL) += glassine_panel.o glassine_panel_logic.o
++obj-$(CONFIG_GLASSINE_PANEL_EPDC) += glassine_panel_epdc.o
++obj-$(CONFIG_GLASSINE_PANEL_SIM) += glassine_panel_sim.o
+ obj-$(CONFIG_CMD_BLOBLIST) += bloblist.o
+ obj-$(CONFIG_CMD_BLOCK_CACHE) += blkcache.o
+ obj-$(CONFIG_CMD_BMP) += bmp.o

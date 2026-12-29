@@ -10,6 +10,7 @@
 #include <cpu_func.h>
 #include <dm.h>
 #include <efi_loader.h>
+#include <glassine_panel.h>
 #include <linux/sizes.h>
 #include <part.h>
 #include <u-boot/crc.h>
@@ -107,7 +108,17 @@ static int start(void)
 
 	snprintf(devnr, sizeof(devnr), "%d", disk->devnum);
 	efi_set_bootdev("blkmap", devnr, "/loader.efi", h + HEAD, size);
+#if IS_ENABLED(CONFIG_GLASSINE_PANEL)
+#if IS_ENABLED(CONFIG_GLASSINE_PANEL_SIM)
+	if (key(text, "panel_sim", &offset))
+		glassine_panel_sim = offset;
+#endif
+	glassine_panel_install();
+#endif
 	efi_binary_run(h + HEAD, size, EFI_FDT_USE_INTERNAL, NULL, 0);
+#if IS_ENABLED(CONFIG_GLASSINE_PANEL)
+	glassine_panel_finish();
+#endif
 	puts("the loader came back\n");
 	return -EIO;
 }

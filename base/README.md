@@ -2,7 +2,9 @@
 
 A small U-Boot for devices whose own bootloader can't start a UEFI program
 (GlassineOS/boot, spec 018). The maker's bootloader starts it from memory, it gives the
-GlassineOS loader UEFI, and nothing else: no network, no stored settings, no voltages.
+GlassineOS loader UEFI, and the start picture on the e-paper panel ([docs/panel.md](docs/panel.md)).
+Nothing else: no network, no stored settings. The only voltages it sets are the panel's,
+when it draws.
 
 - `u-boot.version`: the official release it is built from, and its commit.
 - `patches/`: our changes to it. `files/`: the board, copied over the source.
@@ -12,7 +14,7 @@ GlassineOS loader UEFI, and nothing else: no network, no stored settings, no vol
 Trial build: storage writes are compiled out, output is also kept in on-chip memory for the
 next system to read, and the watchdog restarts the device 60 s after the first instruction.
 When nothing can be started it waits on USB for `fastboot oem console` and
-`fastboot oem run:`.
+`fastboot oem run:`. Its `glassine_panel check` and `glassine_panel test` try the panel by hand.
 
 Shown on a Tolino Vision 3 HD on 2026-12-29, from memory: it starts behind the maker's
 bootloader, reads the internal storage's partition table, and starts a kernel with
@@ -40,5 +42,7 @@ behind a base layer".
 | plain | `qemu_arm_defconfig` of the untouched release | `make test ARCH=armv7` |
 
 `test/run.py U-BOOT LOADER KERNEL WORKDIR` runs the emulator's build: a start from each boot
-partition, damaged images, a missing partition, and writes at both edges of the area. It proves
-the command and the write limit, not the reader's own storage driver or restart.
+partition, damaged images, a missing partition, and writes at both edges of the area; and, with
+a stand-in for the panel, what reaches it, a resume, and drawings that never end. It proves
+the command, the write limit and when something is drawn, not the reader's own storage driver,
+restart or panel. `test/panel_test.c` tests the panel's logic on the host (`make check-panel`).

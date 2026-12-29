@@ -5,7 +5,8 @@
 //! tree in the configuration table, then powers the machine off. It draws nothing, so the loader's last frame stays on screen.
 //!
 //! Words of its command line it reads: `stub.hold=<ms>` waits before the power-off (for
-//! frame captures); `stub.return` returns to the loader instead, as a kernel that
+//! frame captures); `stub.exitboot` calls `ExitBootServices` as a kernel does, instead
+//! of the power-off; `stub.return` returns to the loader instead, as a kernel that
 //! fails to start would; `stub.answer=garbage|badcrc|unknown`, started as a loader by
 //! a parent (`glassine.handback=1`), exits with exit data that a parent must refuse.
 #![no_std]
@@ -114,6 +115,22 @@ fn bad_answer(kind: &str) -> ! {
     loop {}
 }
 
+/// `ExitBootServices` as a kernel calls it, straight through the table, then nothing:
+/// U-Boot's runtime reset does nothing on a machine without PSCI, so the test ends it.
+fn exit_boot_and_halt() -> ! {
+    let Some(st) = uefi::table::system_table_raw() else { loop {} };
+    // SAFETY: the table and its services are the firmware's, valid while we run; the
+    // map's buffer is ours and large enough for the emulator's map.
+    unsafe {
+        let bs = (*st.as_ptr()).boot_services;
+        let mut map = [0u64; 2048];
+        let (mut size, mut key, mut one, mut version) = (size_of_val(&map), 0, 0, 0);
+        let _ = ((*bs).get_memory_map)(&mut size, map.as_mut_ptr().cast(), &mut key, &mut one, &mut version);
+        let _ = ((*bs).exit_boot_services)(boot::image_handle().as_ptr(), key);
+    }
+    loop {}
+}
+
 #[entry]
 fn main() -> Status {
     let cmdline: String = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
@@ -135,5 +152,8 @@ fn main() -> Status {
     let hold = cmdline.split(' ').find_map(|w| w.strip_prefix("stub.hold=")).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     boot::stall(Duration::from_millis(hold));
     say("STUB_POWEROFF");
+    if cmdline.split(' ').any(|w| w == "stub.exitboot") {
+        exit_boot_and_halt();
+    }
     runtime::reset(ResetType::SHUTDOWN, Status::SUCCESS, None)
 }
