@@ -1,12 +1,13 @@
 # GlassineOS loader
 
 The boot loader GlassineOS installs on UEFI PCs (x86-64; the same program builds for
-arm64 UEFI machines). It is an EFI program written in Rust that draws with
+arm64 UEFI machines, and for 32-bit ARM under U-Boot's UEFI). It is an EFI program written in Rust that draws with
 [LVGL](https://lvgl.io).
 
 GlassineOS is a hobby project, written largely with AI coding agents and not reviewed by
 subsystem experts. **Nothing here has run on a real PC.** Every behaviour below is tested
-in QEMU with OVMF (and the default start and the list with AAVMF on arm64) only.
+in QEMU with OVMF (and the default start and the list with AAVMF on arm64, and the start
+decisions without a display with U-Boot on 32-bit ARM) only.
 
 What it does is specified in GlassineOS/boot, and its own spec maps to those
 requirements ([`specs/001-uefi-loader/spec.md`](specs/001-uefi-loader/spec.md)):
@@ -63,6 +64,26 @@ consoles, input devices, file systems, the I2C and GPIO protocols and the touch 
 levels) to the partition. The QEMU cases run it under a stand-in parent
 (`tests/parent`) that starts it as the ABL does.
 
+## 32-bit ARM
+
+For devices without UEFI, where a small U-Boot gives it (GlassineOS/boot spec 018, a
+draft). `make ARCH=armv7` builds `target/armv7-unknown-uefi/release/glassine-loader.efi`.
+
+- Rust has no 32-bit ARM UEFI target, and its LLVM can't compile for the Windows-style
+  one that would give a PE directly. So the program is linked as a position-independent
+  ELF (`thumbv7a-none-eabi`, `efi/armv7.ld`) and `tools/elf2efi.py` makes the EFI image of
+  it. `core` is built from source for that (`rust-src`, `RUSTC_BOOTSTRAP=1` with the
+  pinned stable compiler; `docker/Dockerfile.armv7`).
+- The clock is the processor's cycle counter, calibrated against `Stall()`: a Cortex-A9
+  has no generic timer.
+- U-Boot has no serial I/O protocol, so log lines go to its console, which must then be
+  the serial line only.
+- Not there yet: a display (U-Boot's graphics output has no device path, so the loader
+  skips it), and the hand-back mode, whose firmware probes are a 64-bit firmware's.
+- `make test ARCH=armv7 UBOOT=<u-boot.bin>` runs the cases that need no display, with
+  U-Boot built from the official source for `qemu_arm_defconfig`. U-Boot itself writes
+  `\ubootefi.var` to the partition; a base layer should not.
+
 ## Layout
 
 - `core/`: what the loader decides, reads and writes, with no firmware calls (`no_std`):
@@ -95,9 +116,11 @@ Everything runs in Docker; the host needs Docker, make and git.
 ```sh
 make                       # target/x86_64-unknown-uefi/release/glassine-loader.efi
 make ARCH=aarch64          # target/aarch64-unknown-uefi/release/glassine-loader.efi
+make ARCH=armv7            # target/armv7-unknown-uefi/release/glassine-loader.efi
 make check                 # host tests of core/
 make test                  # QEMU + OVMF cases; frames and serial logs in out/test/
 make test ARCH=aarch64     # QEMU virt + AAVMF cases
+make test ARCH=armv7 UBOOT=u-boot.bin   # QEMU virt + U-Boot cases (32-bit ARM, above)
 make test CASES=trial_request
 make test-fw2              # the x86_64 cases again with Alpine's OVMF (another EDK2 release)
 make clean                 # target/, out/
