@@ -14,5 +14,6 @@ When nothing can be started it waits on USB for `fastboot oem console` and
 
 Shown on a Tolino Vision 3 HD on 2026-12-29, from memory: it starts behind the maker's
 bootloader, reads the internal storage's partition table, and starts a kernel with
-`CONFIG_EFI_STUB` through UEFI into the installed system. **Not shown:** the GlassineOS
-loader itself, a start from the storage, the time against a direct start.
+`CONFIG_EFI_STUB` through UEFI into the installed system, also picked and checked by the
+GlassineOS loader. **Not shown:** the
+start from the storage, the time against a direct start.
