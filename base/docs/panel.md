@@ -1,6 +1,6 @@
 # The start picture: the panel in the base layer
 
-GlassineOS/boot spec 018, stage 3 (FR-004, FR-005, FR-008, FR-011 to FR-013, SC-004).
+GlassineOS/boot spec 018, stage 4 (FR-004, FR-005, FR-008, FR-011 to FR-013, SC-004).
 Device: Tolino Vision 3 HD (i.MX6SL with its EPDC, TPS65185 panel power chip, a 1448x1072
 panel mounted with its left edge at the top).
 
@@ -85,9 +85,8 @@ seconds and break 011 FR-018. To be looked at on the device.
 
 The loader already does this for the splash store's **leave-the-screen override**
 (011 FR-014): it removes it and draws nothing. The base layer then never touches the
-panel. The running system has to write it before it hibernates
-(`glassine-splash-store override --leave`); today `glassine-hibernate` writes only the
-session's picture, so this needs a change in GlassineOS/boot.
+panel. The running system writes it before it hibernates: `glassine-hibernate` with
+`HIBERNATE_PICTURE=leave` in its configuration, which the Tolino's image sets.
 
 ## After a drawing that didn't finish (FR-013)
 
