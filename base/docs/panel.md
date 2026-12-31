@@ -81,12 +81,17 @@ white. GC16 takes every pixel through black and white, so a faint ghost of the m
 picture is the worst expected. There is no clearing (INIT) flash: it would cost about two
 seconds and break 011 FR-018. To be looked at on the device.
 
-## A resume draws nothing (FR-012)
+## A resume (FR-012)
 
-The loader already does this for the splash store's **leave-the-screen override**
-(011 FR-014): it removes it and draws nothing. The base layer then never touches the
-panel. The running system writes it before it hibernates: `glassine-hibernate` with
-`HIBERNATE_PICTURE=leave` in its configuration, which the Tolino's image sets.
+A resume shows the picture the running system left for it: `glassine-hibernate` writes
+the session's picture with the shell's resume notice as the splash store's one-time
+override (011 FR-024 to FR-028a), as on every device. The loader draws it once and
+removes it; the kernel that loads the session takes it over like a start picture (below).
+With `HIBERNATE_PICTURE=no` there is none, and the start picture is drawn.
+
+The splash store's **leave-the-screen override** (011 FR-014) still means that nothing is
+drawn: the loader removes it, and the base layer never touches the panel. The restart
+screen uses it.
 
 ## After a drawing that didn't finish (FR-013)
 
@@ -136,8 +141,8 @@ start picture stays until the desktop's first frame, and only what differs is dr
 - Every start removes the header before anything else, and so does every new drawing: RAM
   can outlast a reset, and a picture that isn't shown must not be believed.
 - No header, a wrong size or a wrong checksum: the driver clears the panel, as before.
-- After a hibernation the header is normally absent (nothing was drawn). If there is one,
-  the loader drew over the hibernated screen, and the driver draws that screen again.
+- After a hibernation the loader has drawn over the hibernated screen, so the header is
+  there, and the driver draws the session's own screen again.
 
 ## Time (SC-004: at most 2 s longer than today)
 
