@@ -149,7 +149,7 @@ jobs:
     needs: [build, rebuild, armv7, rebuild-armv7]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: a
       - run: |
@@ -173,7 +173,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: loader-*
           merge-multiple: true
