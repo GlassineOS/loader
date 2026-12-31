@@ -321,10 +321,12 @@ def case(name):
         fat_of = {1: f"{WORK}/empty.fat"}
     disk(d, fat_of)
     before = outside(d, part)
-    out = boot(name, ram, d, typed)
+    out = boot(name, ram, d, typed, limit=240 if typed else 50)     # typed: it ends at the last prompt
     bad = [w for w in want if w not in out]
     if outside(d, part) != before:
         bad.append("something outside the area changed")
+    if typed and not out.rstrip(" ").endswith("=>"):
+        bad.append("time ran out before every line was typed")
     if refuse and out.count("write refused") != refuse:
         bad.append(f"{out.count('write refused')} writes refused, not {refuse}")
     if refuse:
