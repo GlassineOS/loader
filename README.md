@@ -79,8 +79,10 @@ the U-Boot is in [base/](base/README.md)). `make ARCH=armv7` builds `target/armv
   has no generic timer.
 - U-Boot has no serial I/O protocol, so log lines go to its console, which must then be
   the serial line only.
-- Not there yet: a display (U-Boot's graphics output has no device path, so the loader
-  skips it), and the hand-back mode, whose firmware probes are a 64-bit firmware's.
+- The display is the base layer's own graphics output, portrait, on the devices it has a
+  panel driver for ([base/docs/panel.md](base/docs/panel.md)); U-Boot's own has no device
+  path and the loader skips it.
+- Not there yet: the hand-back mode, whose firmware probes are a 64-bit firmware's.
 - `make test ARCH=armv7` runs the cases that need no display, with the untouched U-Boot
   release for `qemu_arm_defconfig` (`make base BASE=plain`, or `UBOOT=<file>`). That build
   writes `\ubootefi.var` to the partition; the base layer does not.

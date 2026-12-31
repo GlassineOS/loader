@@ -4,7 +4,7 @@
 #   make test            QEMU cases for ARCH (CASES=... to pick)
 #   make test-fw2        the x86_64 QEMU cases again with Alpine's OVMF (another EDK2 release)
 #   make base            the base layer (base/README.md): BASE="trial installed emulator plain"
-#   make test-base       the base layer in QEMU, with the armv7 loader
+#   make test-base       the panel's host tests, the base layer in QEMU with the armv7 loader
 #   make notices         out/release/NOTICES-ARCH.txt: what the loader has compiled in
 #   make gspl-encode-static  gspl-encode for ARCH-unknown-linux-musl (static), and its notices
 IMG      := glassine-loader:build
@@ -25,7 +25,7 @@ PKGS     := -p glassine-loader -p glassine-test-kernel -p glassine-test-parent
 ELF      := thumbv7a-none-eabi
 UBOOT    ?= out/base/plain/u-boot.bin
 
-.PHONY: all image loader base base-source test-base gspl-encode-static check mkboot payload test test-fw2 notices clean distclean
+.PHONY: all image loader base base-source check-panel test-base gspl-encode-static check mkboot payload test test-fw2 notices clean distclean
 all: loader
 
 image: .tmp/image.stamp
@@ -53,7 +53,10 @@ base: .tmp/image-base.stamp
 base-source: .tmp/image-base.stamp
 	$(subst $(IMG),$(BIMG),$(RUN)) scripts/build-base.sh source
 
-test-base: .tmp/image-base.stamp
+check-panel: .tmp/image-base.stamp
+	$(subst $(IMG),$(BIMG),$(RUN)) sh -c 'mkdir -p out/test && cc -Wall -Werror -I base/files/include -o out/test/panel_test base/test/panel_test.c base/files/cmd/glassine_panel_logic.c && out/test/panel_test'
+
+test-base: check-panel
 	$(MAKE) loader ARCH=armv7
 	$(MAKE) base BASE=emulator
 	rm -rf out/test/base
